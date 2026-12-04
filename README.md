@@ -1,1 +1,218 @@
-# Distributed-Spectral-Clustering-via-Local-Low-Rank-Space-Alignment
+# Distributed Spectral Clustering via Local Low-Rank Space Alignment (LLSA)
+
+[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![Reproducibility](https://img.shields.io/badge/Reproducibility-100%25%20Deterministic%20Seeds-0072B2)](#quick-start--one-command-reproduction)
+[![Unit Tests](https://img.shields.io/badge/Unit%20Tests-Passing%20(%3C1e--12%20Precision)-success)](#unit-tests--mathematical-sanity-checks)
+
+Official reference implementation and reproducible benchmark suite for **Distributed Spectral Clustering via Local Low-Rank Space Alignment (LLSA)**.
+
+LLSA enables $m$ distributed nodes to collaboratively perform global normalized spectral clustering in **a single communication round** **without sharing raw private feature vectors**. Each worker extracts rank-$r$ local spectral coordinates on its private shard augmented with a tiny public anchor set $A$ ($a = 2K$), uploads only low-dimensional coordinates, aligns arbitrary local orthogonal bases on the server via closed-form **Orthogonal Procrustes Alignment**, and solves global Ng–Jordan–Weiss (NJW) spectral clustering in **$O(Nr^2)$ time and $O(Nr)$ memory** via an algebraically exact dual formulation.
+
+---
+
+## Key Highlights & Empirical Findings
+
+1. **Basis Ambiguity Elimination (40/40 Paired Wins)**: Direct concatenation of unaligned local spectral embeddings fails catastrophically due to arbitrary orthogonal rotations and ARPACK/Lanczos eigenvector sign flips. Orthogonal Procrustes alignment achieves **40/40 (100%) per-seed wins** across all four real-world benchmarks (**Wine**, **Breast Cancer**, **Digits**, **USPS**) on ACC, ARI, and NMI—and even guarantees `0.00e+00` deterministic invariance under random ARPACK initial-vector sign flips on USPS.
+2. **Exact Dual $O(Nr^2)$ Scalability (`< 1e-12` Equivalence)**: Without materializing the $N \times N$ global affinity matrix $\hat{K} = \hat{\Phi}\hat{\Phi}^\top$, the dual solver (`server_sc_dual`, Version B) matches the explicit $O(N^2)$ solver (`server_sc_explicit`, Version A unclipped) to machine precision (`max eigenvalue diff = 4.44e-16`, `subspace diff = 1.68e-15`). At $N = 10,000, m = 10$, Version B reduces server peak memory by **$97\times$** (`24.73 MB` vs. `2,400.16 MB`) and accelerates parallel wall-clock execution by **$33.4\times$** (`69.8 ms` vs. `2,333.2 ms`).
+3. **Superior Accuracy–Communication Pareto Frontier**: On **USPS** ($N_0 = 9,298, d = 256, K = 10$), LLSA uploads only **3.95%** of centralized raw-feature scalars (`93,780` vs. `2,375,168`) while matching centralized spectral clustering within `0.002` ACC (`0.700` vs. `0.702`) and `0.003` ARI (`0.588` vs. `0.591`) at **$27.3\times$ faster** parallel runtime (`0.60 s` vs. `16.27 s`). Even when Distributed Landmark/Codeword (DML) budget is scaled up to $c = 80$ codewords/node (`102,400` scalars, exceeding LLSA), DML (`ACC = 0.691, ARI = 0.561`) still fails to catch LLSA.
+4. **Zero-Leakage Distributed Exact Z-Score Standardization**: For tabular datasets with heterogeneous feature scales (**Wine**, **Breast Cancer**), each node uploads only `2d + 1` sufficient statistics $(n_i, \sum x, \sum x^2)$, enabling the server to reconstruct exact global feature standardization (`max abs error = 5.06e-14 < 1e-12` vs. centralized `StandardScaler`) without leaking raw samples.
+5. **Built-in Spectral Health Diagnostics**: Two zero-overhead server monitors—Procrustes singular-value ratios ($\Gamma_{r-1}/\Gamma_1$) and Perron–Frobenius eigenvalue bound ($\lambda_{\max} > 1.01 \lor d_{\min} \le 0$)—accurately flag Non-IID feature-shift + narrow-bandwidth stress regimes and trigger explicit non-negative clipping recovery (`Version A`).
+
+---
+
+## Visual Overview of Main Results
+
+<p align="center">
+  <img src="results/paper_figures/Fig_ablation_real.png" width="96%" alt="Procrustes Alignment Ablation on Four Real Datasets"/>
+</p>
+
+<p align="center">
+  <img src="results/paper_figures/Fig_usps_pareto.png" width="96%" alt="USPS Accuracy vs Communication Pareto Frontier"/>
+</p>
+
+<p align="center">
+  <img src="results/paper_figures/Fig_scaling_nodes_samples.png" width="96%" alt="Multi-Node and Large-Sample Scalability"/>
+</p>
+
+<p align="center">
+  <img src="results/paper_figures/Fig_sensitivity_and_boundaries.png" width="96%" alt="Anchor Sensitivity and Real-Data Regime Boundaries"/>
+</p>
+
+---
+
+## Repository Structure
+
+```text
+.
+├── src/                                       # Core reusable library (shared across all synthetic & real experiments)
+│   ├── kernels.py                             # Gaussian RBF kernel & distributed weighted median/mean bandwidth estimation
+│   ├── proposed.py                            # LLSA: local factorization, Procrustes alignment, dual O(Nr^2) & explicit O(N^2) solvers
+│   ├── baselines.py                           # Baselines: Centralized SC, Distributed Nyström (rank-r & full-a), Distributed DML
+│   ├── spectral.py                            # Normalized Laplacian eigensolvers (dense eigh / sparse eigsh) & row-norm K-Means
+│   ├── data.py                                # Synthetic generators, IID/imbalanced/label-skew splitters & anchor samplers
+│   ├── real_data.py                           # Real-data loaders, auto-cached USPS fetcher, exact distributed Z-score & feature-shift split
+│   └── metrics.py                             # Hungarian ACC, ARI, NMI, kernel reconstruction errors & wall-clock CostTracker
+├── experiments/                               # Self-contained reproducible experiment & plotting modules
+│   ├── stage1_check.py                        # Stage 1: Data splitting, bandwidth & error baseline checks
+│   ├── stage2_check.py                        # Stage 2: Dual vs. dense eigensolver & baseline verification
+│   ├── stage3_check.py                        # Stage 3: Orthogonal Procrustes alignment & subspace diagnostics check
+│   ├── stage4_check.py                        # Stage 4: 60/60 exact equivalence (<1e-12) between Version A (unclipped) & Version B
+│   ├── stage5a_benchmark.py                   # Stage 5a: Controlled synthetic benchmark
+│   ├── stage5b_hard_scenarios.py              # Stage 5b: Overlapping clusters, non-convex manifolds (Moons/Circles) & label skew
+│   ├── stage5c_multinode.py                   # Stage 5c: Multi-node scaling (m = 2, 5, 10) & reference-node selection
+│   ├── stage5d_largescale.py                  # Stage 5d: Large-scale scaling (N = 2,000 / 5,000 / 10,000) runtime & RAM profiling
+│   ├── stage5e_sensitivity_and_highdim.py     # Stage 5e: Anchor count (a=3..40), rank r, node imbalance & high-dim (d=50, 100)
+│   ├── stage6_real_datasets.py                # Stage 6: Unified real-world evaluation (Wine, Breast Cancer, Digits, USPS) + 4 unit tests
+│   └── generate_paper_figures.py              # Zero-hardcoding figure generator (.pdf + 300 DPI .png) & final numerical ledger builder
+├── results/                                   # Persisted CSV logs, Markdown benchmark reports & camera-ready figures
+│   ├── stage5a_*.csv / .md                    # Stage 5a raw & aggregated results
+│   ├── stage5b_*.csv / .md                    # Stage 5b hard-manifold & boundary diagnostics
+│   ├── stage5c_*.csv / .md                    # Stage 5c multi-node scalability & singular-value health logs
+│   ├── stage5d_*.csv / .md                    # Stage 5d large-scale runtime & peak memory benchmarks
+│   ├── stage5e_*.csv / .md                    # Stage 5e sensitivity & high-dimensional results
+│   ├── stage6_real_datasets_refined.csv / .md # Stage 6 complete 4-dataset × 4-regime benchmark results
+│   └── paper_figures/                         # Publication-grade figures & authoritative numerical ledger
+│       ├── Fig_ablation_real.pdf / .png
+│       ├── Fig_usps_pareto.pdf / .png
+│       ├── Fig_scaling_nodes_samples.pdf / .png
+│       ├── Fig_sensitivity_and_boundaries.pdf / .png
+│       ├── stage6_paired_ablation_40seeds.csv
+│       └── paper_tables_summary.md            # Complete zero-blank numerical ledger for paper tables
+├── reproduce.py                               # Unified one-command CLI reproduction runner
+├── requirements.txt                           # Scientific Python dependencies
+├── pyproject.toml                             # Standard Python package configuration
+└── LICENSE                                    # MIT License
+```
+
+---
+
+## Environment Setup
+
+- **Operating Systems**: Linux, macOS, Windows (or Google Colab)
+- **Python**: `>= 3.10` (benchmarked on Python `3.14` with `numpy==2.4.6`, `scipy==1.17.1`, `scikit-learn==1.9.1`, `matplotlib==3.10.9`)
+
+```bash
+git clone https://github.com/12313Q2312/Distributed-Spectral-Clustering-via-Local-Low-Rank-Space-Alignment.git
+cd Distributed-Spectral-Clustering-via-Local-Low-Rank-Space-Alignment
+
+# Optional: create an isolated virtual environment
+python -m venv .venv
+# Linux / macOS:
+source .venv/bin/activate
+# Windows PowerShell:
+# .\.venv\Scripts\Activate.ps1
+
+pip install -r requirements.txt
+```
+
+> **Dataset Note**: `Wine`, `Breast Cancer (WDBC)`, and `Digits` ship built-in with `scikit-learn` (zero network access needed). On the first run of Stage 6, `USPS` ($N_0 = 9,298, d = 256$) is automatically fetched from the official NTU LIBSVM repository (with automatic OpenML fallback) and cached locally at `data_cache/usps.npz`.
+
+---
+
+## Quick Start & One-Command Reproduction
+
+All scripts automatically set `OMP_NUM_THREADS=1` prior to importing BLAS/OpenMP backends to ensure clean, contention-free wall-clock timing comparisons.
+
+### 1. Unit Tests & Mathematical Sanity Checks (~20 seconds)
+
+Run this first after cloning to verify installation, exact `Version A / Version B` algebraic equivalence (`< 1e-12`), Hungarian `ACC` permutation invariance, anchor-evaluation zero overlap, and exact distributed Z-score standardization (`< 1e-12`):
+
+```bash
+python reproduce.py --mode verify
+```
+
+Or run only the 4 mandatory Stage 6 acceptance unit tests (~4 seconds):
+
+```bash
+python -u -m experiments.stage6_real_datasets --only-tests
+```
+
+### 2. Regenerate All Publication Figures & Numerical Ledger (~5 seconds)
+
+Reads strictly from `results/*.csv` (zero hardcoded numbers) and exports vector `.pdf` + `300 DPI .png` figures and `results/paper_figures/paper_tables_summary.md`:
+
+```bash
+python reproduce.py --mode figures
+# Equivalent direct module call:
+# python -u -m experiments.generate_paper_figures
+```
+
+### 3. Reproduce Synthetic Benchmarks (Stages 5a–5e)
+
+Run the entire synthetic suite at once:
+
+```bash
+python reproduce.py --mode synthetic
+```
+
+Or execute individual stages independently:
+
+```bash
+python -u -m experiments.stage5a_benchmark
+python -u -m experiments.stage5b_hard_scenarios
+python -u -m experiments.stage5c_multinode
+python -u -m experiments.stage5d_largescale
+python -u -m experiments.stage5e_sensitivity_and_highdim
+```
+
+### 4. Reproduce Real-World Public Dataset Experiments (Stage 6)
+
+Runs `Wine`, `Breast Cancer`, `Digits`, and `USPS` across 4 regimes (`random/feature_shift` $\times$ `s=1.0/0.5`) $\times$ 10 seeds (`0..9`), including automatic $\lambda_{\max} > 1.01$ `clip_zero` fallback diagnostics and the USPS high-budget DML (`c = 20, 50, 80`) Pareto study:
+
+```bash
+python reproduce.py --mode real
+# Or run specific datasets only, e.g.:
+# python -u -m experiments.stage6_real_datasets --datasets wine breast_cancer digits
+```
+
+### 5. Full End-to-End Reproduction (All Stages + Figures)
+
+```bash
+python reproduce.py --mode all
+```
+
+---
+
+## Summary of Main Real-World Results (`random, s = 1.0`, $m = 5, r = K, a = 2K$, 10 Seeds)
+
+Public anchors ($a = 2K$) are held out independently prior to node partitioning and strictly excluded from the private evaluation set ($N = N_0 - 2K$). Full tables including stress tests are available in [`results/paper_figures/paper_tables_summary.md`](results/paper_figures/paper_tables_summary.md).
+
+| Dataset ($N, d, K$) | Method | ACC | ARI | NMI | Main Upload Scalars | vs. Centralized | Parallel Time (ms) |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Wine** ($172, 13, 3$) | Centralized SC (Upper Bound) | 0.974 ± 0.004 | 0.918 ± 0.013 | 0.894 ± 0.017 | 2,236 | 100.00% | 10.9 |
+| | **LLSA (Proposed, Ver. B, $r=3$)** | **0.962 ± 0.010** | **0.885 ± 0.029** | **0.859 ± 0.032** | **606** | **27.10%** | **9.1** |
+| | LLSA (Unaligned Ablation) | 0.795 ± 0.063 | 0.502 ± 0.113 | 0.515 ± 0.091 | 606 | 27.10% | 9.3 |
+| | Nyström (Rank $r=3$) | 0.794 ± 0.111 | 0.532 ± 0.176 | 0.565 ± 0.136 | 516 | 23.08% | 9.3 |
+| | DML ($c=20$/node, 100 pts) | 0.962 ± 0.015 | 0.884 ± 0.042 | 0.858 ± 0.044 | 1,300 | 58.14% | 14.2 |
+| **Breast Cancer** ($565, 30, 2$) | Centralized SC (Upper Bound) | 0.923 ± 0.001 | 0.713 ± 0.003 | 0.592 ± 0.003 | 16,950 | 100.00% | 50.2 |
+| | **LLSA (Proposed, Ver. B, $r=2$)** | **0.924 ± 0.005** | **0.716 ± 0.016** | **0.596 ± 0.017** | **1,170** | **6.90%** | **9.2** |
+| | LLSA (Unaligned Ablation) | 0.639 ± 0.085 | 0.096 ± 0.121 | 0.067 ± 0.088 | 1,170 | 6.90% | 9.7 |
+| | Nyström (Rank $r=2$) | 0.775 ± 0.098 | 0.333 ± 0.192 | 0.258 ± 0.163 | 1,130 | 6.67% | 7.9 |
+| | DML ($c=20$/node, 100 pts) | 0.732 ± 0.051 | 0.191 ± 0.107 | 0.218 ± 0.095 | 3,000 | 17.70% | 13.0 |
+| **Digits** ($1777, 64, 10$) | Centralized SC (Upper Bound) | 0.782 ± 0.005 | 0.652 ± 0.003 | 0.725 ± 0.002 | 113,728 | 100.00% | 1345.4 |
+| | **LLSA (Proposed, Ver. B, $r=10$)** | **0.778 ± 0.010** | 0.641 ± 0.013 | 0.708 ± 0.012 | **18,770** | **16.50%** | 87.3 |
+| | LLSA (Unaligned Ablation) | 0.315 ± 0.032 | 0.118 ± 0.020 | 0.215 ± 0.026 | 18,770 | 16.50% | 112.4 |
+| | Nyström (Rank $r=10$) | 0.713 ± 0.045 | 0.561 ± 0.045 | 0.651 ± 0.033 | 17,770 | 15.62% | 70.9 |
+| | DML ($c=20$/node, 100 pts) | 0.748 ± 0.040 | **0.647 ± 0.027** | **0.738 ± 0.011** | 6,400 | 5.63% | 28.7 |
+| **USPS** ($9278, 256, 10$) | Centralized SC (Upper Bound) | 0.702 ± 0.000 | 0.591 ± 0.001 | 0.657 ± 0.000 | 2,375,168 | 100.00% | 16269.0 |
+| | **LLSA (Proposed, Ver. B, $r=10$)** | **0.700 ± 0.003** | **0.588 ± 0.003** | 0.654 ± 0.004 | **93,780** | **3.95%** | 595.7 |
+| | LLSA (Unaligned Ablation) | 0.332 ± 0.034 | 0.146 ± 0.036 | 0.239 ± 0.043 | 93,780 | 3.95% | 901.5 |
+| | Nyström (Rank $r=10$) | 0.618 ± 0.040 | 0.479 ± 0.024 | 0.560 ± 0.009 | 92,780 | 3.91% | 342.0 |
+| | Nyström (Full Anchor $a=20$) | 0.680 ± 0.021 | 0.548 ± 0.031 | 0.614 ± 0.027 | 185,560 | 7.81% | 305.1 |
+| | DML ($c=20$/node, 100 pts) | 0.658 ± 0.034 | 0.535 ± 0.042 | 0.622 ± 0.028 | 25,600 | 1.08% | 158.6 |
+| | DML ($c=50$/node, 250 pts) | 0.682 ± 0.025 | 0.555 ± 0.035 | 0.657 ± 0.016 | 64,000 | 2.69% | 262.3 |
+| | DML ($c=80$/node, 400 pts) | 0.691 ± 0.010 | 0.561 ± 0.020 | **0.667 ± 0.007** | 102,400 | 4.31% | 365.2 |
+
+---
+
+## Reproducibility & Determinism Protocol
+
+- **Random Number Generation**: Every data generator, distributed partitioner, anchor sampler, bandwidth estimator, and K-Means initializer uses explicit `numpy.random.default_rng(seed)` / `random_state=seed` streams (`seeds = 0..9` for Stage 6 real datasets and Stage 5a/5b/5c/5e; `seeds = 0..4` / `0..2` for Stage 5d large-scale memory profiling).
+- **Hardware & Timing**: Reported wall-clock runtimes are measured on a single consumer Windows x86_64 CPU workstation (`OMP_NUM_THREADS=1`) using `time.perf_counter()`, decomposing execution into `max_worker_time` (simulated parallel local stage) + `server_time` = `parallel_wall_clock_time`. Peak memory is tracked via Python `tracemalloc`.
+
+---
+
+## License
+
+Released under the [MIT License](LICENSE).

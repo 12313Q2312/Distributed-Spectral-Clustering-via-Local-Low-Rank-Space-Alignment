@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=64", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dist-spectral-procrustes"
+version = "1.0.0"
+description = "Distributed Spectral Clustering via Local Low-Rank Space Alignment (LLSA)"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [
+    { name = "12313Q2312" }
+]
+dependencies = [
+    "numpy>=1.26.0,<3.0.0",
+    "scipy>=1.11.0,<2.0.0",
+    "scikit-learn>=1.4.0,<2.0.0",
+    "matplotlib>=3.8.0,<4.0.0",
+]
+
+[tool.setuptools.packages.find]
+include = ["src*", "experiments*"]

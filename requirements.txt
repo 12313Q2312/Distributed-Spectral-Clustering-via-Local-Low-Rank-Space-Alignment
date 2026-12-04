@@ -1,0 +1,6 @@
+# Core scientific stack (compatible with Python 3.10 - 3.14 across Linux, macOS, Windows & Colab)
+# Exact benchmarked reference environment: numpy==2.4.6, scipy==1.17.1, scikit-learn==1.9.1, matplotlib==3.10.9
+numpy>=1.26.0,<3.0.0
+scipy>=1.11.0,<2.0.0
+scikit-learn>=1.4.0,<2.0.0
+matplotlib>=3.8.0,<4.0.0
