@@ -43,7 +43,7 @@ def local_factorize(X_i, A, sigma, r, dense_threshold=1000):
         vals, vecs = np.linalg.eigh(K_i)                # 升序！
         idx = np.argsort(vals)[::-1][:r]                # 显式取最大的 r 个
     else:
-        vals, vecs = eigsh(K_i, k=r, which="LA")        # 只求最大的 r 个（大矩阵）
+        vals, vecs = eigsh(K_i, k=r, which="LA", v0=np.ones(n_t, dtype=np.float64))        # 只求最大的 r 个（大矩阵）
         idx = np.argsort(vals)[::-1]
     vals, vecs = vals[idx], vecs[:, idx]
     vals = np.maximum(vals, 0.0)                        # 数值误差产生的微小负值截零，防 sqrt(负数)=nan
@@ -200,7 +200,7 @@ def server_sc_explicit(Phi_hat, K, clip_zero=False, seed=0, n_init=20,
         lam_max = float(vals[-1])
         idx = np.argsort(vals)[::-1][:K]
     else:
-        vals, vecs = eigsh(L_sym, k=K, which="LA")      # 大矩阵只求前 K 大代数特征对
+        vals, vecs = eigsh(L_sym, k=K, which="LA", v0=np.ones(N, dtype=np.float64))      # 大矩阵只求前 K 大代数特征对
         idx = np.argsort(vals)[::-1]
         lam_max = float(vals[idx[0]])
 
