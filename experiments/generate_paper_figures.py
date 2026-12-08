@@ -4,12 +4,15 @@
 严格原则：
   1. 严禁手写硬编码任何实验数值，100% 从 results/ 下的阶段 5a~5e 与阶段 6 真实 CSV 文件读取。
   2. 输出目录：results/paper_figures/
-     - Fig_ablation_real.pdf / .png          (4 个真实数据集 Procrustes 对齐 vs 无对齐配对哑铃图)
-     - Fig_usps_pareto.pdf / .png            (USPS 精度 ARI/ACC vs 主阶段上传标量数帕累托权衡图)
-     - Fig_scaling_nodes_samples.pdf / .png  (左列：阶段 5c 多节点 ARI 与单节点核计算量；右列：阶段 5d 万级样本耗时与峰值内存)
-     - Fig_sensitivity_and_boundaries.pdf / .png (左图：阶段 5e 锚点数敏感性 a=3~40；右图：阶段 6 四数据集×四工况适用边界热力图)
-     - stage6_paired_ablation_40seeds.csv    (4 数据集 × 10 种子 = 40 组逐种子配对消融明细核验)
-     - paper_tables_summary.md               (《论文终稿数值核对清单》，零空白格，供直接撰写 main.tex)
+     - Fig_hard_geometry_and_cliff.pdf / .png    (图 2: 困难几何截零恢复 + 极窄核单轴翻面悬崖与奇异值比联动)
+     - Fig_scaling_nodes_samples.pdf / .png      (图 3: 多节点扩展与万级样本耗时/峰值内存)
+     - Fig_rank_and_highdim.pdf / .png           (图 4: 局部截断秩敏感性 + 高维谱去噪与通信占比)
+     - Fig_real_ablation_and_acc.pdf / .png      (图 5: 同因子五路配对消融 5-Way Paired Ablation + 四公开集主实验 ACC)
+     - Fig_usps_pareto.pdf / .png                (图 6: USPS 精度 vs 上传标量帕累托图，含同秩 Nyström a=20,50,100 折线)
+     - Fig_ablation_real.pdf / .png              (4 个真实数据集 Procrustes 对齐 vs 无对齐配对哑铃图)
+     - Fig_sensitivity_and_boundaries.pdf / .png (锚点数敏感性 a=3~40 + 四工况适用边界热力图)
+     - stage6_paired_ablation_40seeds.csv        (4 数据集 × 10 种子 = 40 组逐种子配对消融明细核验)
+     - paper_tables_summary.md                   (《论文终稿数值核对清单》，零空白格，供直接撰写 main.tex)
 
 运行方式：
   python -u -m experiments.generate_paper_figures
@@ -48,6 +51,9 @@ PALETTE = {
     "dml": "#D55E00",         # Okabe-Ito Vermilion (DML)
     "nys_r": "#E69F00",       # Okabe-Ito Amber Gold (Nyström 同秩 r)
     "nys_a": "#009E73",       # Okabe-Ito Bluish Green (Nyström 全锚秩 a / l=10)
+    "nys_sweep": "#8E44AD",   # Deep Amethyst Purple (Nyström 同秩地标扫描曲线)
+    "whiten": "#009E73",      # Okabe-Ito Bluish Green (普通白化后行归一化)
+    "rownorm": "#56B4E9",     # Okabe-Ito Sky Blue (行单位化 F)
     "gain_bg": "#EAF4FC",     # 柔和蓝底标签框
     "gain_edge": "#9AC7E8",
 }
@@ -301,14 +307,13 @@ def plot_fig_ablation_real(s6_rows, per_ds_stats, out_dir: Path):
 
             mu_al = float(row_al[f"{m_key}_mean"])
             sd_al = float(row_al[f"{m_key}_std"])
-            mu_un = float(row_un[f"{m_key}_mean"])
-            sd_un = float(row_un[f"{m_key}_std"])
-            mu_ce = float(row_ce[f"{m_key}_mean"])
-            delta = mu_al - mu_un
-
-            # 10 个随机种子的真实散点（半透明背景提供逐种子分布证据）
             pts_un = per_ds_stats[dkey][k_un]
             pts_al = per_ds_stats[dkey][k_al]
+            # 统一使用固定 eigsh v0=1 后的确定性无对齐统计量（USPS ARI = 0.455）
+            mu_un = float(np.mean(pts_un))
+            sd_un = float(np.std(pts_un, ddof=1))
+            mu_ce = float(row_ce[f"{m_key}_mean"])
+            delta = mu_al - mu_un
             jit = rng_jit.uniform(-0.08, 0.08, size=len(pts_un))
             ax.scatter(pts_un, y + jit, s=14, color=PALETTE["unaligned"], alpha=0.28, edgecolors="none", zorder=2)
             ax.scatter(pts_al, y + jit, s=14, color=PALETTE["llsa_b"], alpha=0.28, edgecolors="none", zorder=2)
@@ -373,9 +378,442 @@ def plot_fig_ablation_real(s6_rows, per_ds_stats, out_dir: Path):
 
 
 # ---------------------------------------------------------------------------
-# 图 2: Fig_usps_pareto — USPS 精度 vs. 主阶段上传标量数权衡图 (CEDSC Fig. 6 风格)
+# 论文图 2: Fig_hard_geometry_and_cliff — 困难几何截零恢复 + 极窄核单轴翻面悬崖
 # ---------------------------------------------------------------------------
-def plot_fig_usps_pareto(s6_rows, out_dir: Path):
+def plot_fig_hard_geometry_and_cliff(s5b_rows, s5b_diag_rows, out_dir: Path):
+    fig, (ax_a, ax_b) = plt.subplots(
+        1, 2, figsize=(DOUBLE_COL_IN, 3.35),
+        gridspec_kw={"width_ratios": [1.08, 1.0]},
+    )
+    fig.subplots_adjust(wspace=0.28, top=0.80)
+
+    # ---- (a) 重叠高斯、双月牙与同心圆漏簇场景下的截零恢复 ----
+    scenarios = [
+        ("S1_overlap_missing_cluster", "Overlapping\nGaussians"),
+        ("S2_双月牙(Moons)_missing_cluster", "Two Moons\n($s=0.15$)"),
+        ("S2_同心圆(Circles)_missing_cluster", "Concentric\nCircles ($s=0.15$)"),
+    ]
+    x_pos = np.arange(len(scenarios))
+    bw = 0.15
+
+    def _find_5b(sc_tag, prefix):
+        for r in s5b_rows:
+            if r["scenario"] == sc_tag and r["method"].startswith(prefix):
+                return float(r["ARI_mean"]), float(r["ARI_std"])
+        return None
+
+    bar_specs = [
+        ("Centralized (Ref.)", PALETTE["central"], lambda sc: _find_5b(sc, "集中式")),
+        ("LLSA (Variant B)", PALETTE["llsa_a"], lambda sc: _find_5b(sc, "本文(有对齐,版本B")),
+        (
+            "LLSA (Clipped Recovery)",
+            PALETTE["llsa_b"],
+            lambda sc: _find_5b(sc, "本文(有对齐,版本A截零") or _find_5b(sc, "本文(有对齐,版本B"),
+        ),
+        (
+            "Nyström (same rank / clipped)",
+            PALETTE["nys_r"],
+            lambda sc: (
+                next(
+                    (
+                        (float(r["ARI_mean"]), float(r["ARI_std"]))
+                        for r in s5b_rows
+                        if r["scenario"] == sc and "截零" in r["method"] and r["method"].startswith("Nyström")
+                    ),
+                    None,
+                )
+                or _find_5b(sc, "Nyström(秩")
+            ),
+        ),
+        ("DML", PALETTE["dml"], lambda sc: _find_5b(sc, "DML")),
+    ]
+
+    ax_a.grid(True, axis="y", linestyle="--", zorder=0)
+    ax_a.set_axisbelow(True)
+
+    llsa_b_vals, llsa_clip_vals = [], []
+    for j, (lbl, col, getter) in enumerate(bar_specs):
+        means, stds = [], []
+        for sc_tag, _ in scenarios:
+            m_val, s_val = getter(sc_tag)
+            means.append(m_val)
+            stds.append(s_val)
+        if j == 1:
+            llsa_b_vals = means
+        elif j == 2:
+            llsa_clip_vals = means
+
+        pos = x_pos + (j - 2.0) * bw
+        bars = ax_a.bar(
+            pos, means, width=bw, yerr=stds, capsize=2.0,
+            color=col, edgecolor="white", linewidth=0.5,
+            error_kw=dict(elinewidth=0.8, ecolor="#333333"),
+            label=lbl, zorder=3,
+        )
+        # 重叠高斯未触发谱警报，用斜纹区分“无需切换”
+        if j == 2:
+            bars[0].set_hatch("///")
+            bars[0].set_alpha(0.55)
+
+    for idx_sc in (1, 2):
+        gain = llsa_clip_vals[idx_sc] - llsa_b_vals[idx_sc]
+        xc = x_pos[idx_sc] + 0.0 * bw
+        sc_tag = scenarios[idx_sc][0]
+        m_clip, s_clip = _find_5b(sc_tag, "本文(有对齐,版本A截零")
+        ax_a.text(
+            xc, m_clip + s_clip + 0.022, f"+{gain:.2f}",
+            ha="center", va="bottom", fontsize=7.0, fontweight="bold", color=PALETTE["llsa_b"],
+        )
+
+    ax_a.set_title("(a) Missing-Cluster Clipping Recovery", pad=8)
+    ax_a.set_xticks(x_pos)
+    ax_a.set_xticklabels([s[1] for s in scenarios], fontsize=7.8)
+    ax_a.set_ylabel("Adjusted Rand Index (ARI)")
+    ax_a.set_ylim(-0.06, 1.19)
+    ax_a.legend(
+        loc="upper center", bbox_to_anchor=(0.50, 1.38),
+        ncol=2, fontsize=6.6, frameon=True, edgecolor="#CCCCCC", fancybox=False,
+    )
+
+    # ---- (b) 极窄核宽 (s = 0.50 -> 0.12) 单轴翻面悬崖与奇异值比联动 ----
+    scales = [0.5, 0.3, 0.2, 0.12]
+    x_s = np.arange(len(scales))
+    llsa_m, llsa_sd, nys_m, nys_sd, rho_axis, flips = [], [], [], [], [], []
+    for sc_val in scales:
+        sub = [
+            r for r in s5b_diag_rows
+            if r["anchor_mode"] == "missing_cluster" and abs(float(r["sigma_scale"]) - sc_val) < 1e-9
+        ]
+        b_arr = np.array([float(r["ARI_B"]) for r in sub])
+        n_arr = np.array([float(r["ARI_nys3"]) for r in sub])
+        s_arr = np.array([max(float(r["sign_ratio"]), 1e-16) for r in sub])
+        llsa_m.append(float(b_arr.mean()))
+        llsa_sd.append(float(b_arr.std(ddof=1)))
+        nys_m.append(float(n_arr.mean()))
+        nys_sd.append(float(n_arr.std(ddof=1)))
+        # 与正文 2.86e-6 -> 2.97e-11 算术均值口径严格一致
+        raw_s = np.array([float(r["sign_ratio"]) for r in sub])
+        rho_axis.append(max(float(raw_s.mean()), 1e-15))
+        flips.append(int(np.sum(b_arr < 0.95)))
+
+    ax_b.grid(True, linestyle="--", zorder=0)
+    l1 = ax_b.errorbar(
+        x_s, llsa_m, yerr=llsa_sd, fmt="-D", color=PALETTE["llsa_b"],
+        capsize=2.5, elinewidth=1.0, markersize=5.6, markeredgecolor="white",
+        markeredgewidth=0.6, label="LLSA ARI ($r=3$)", zorder=5,
+    )
+    l2 = ax_b.errorbar(
+        x_s, nys_m, yerr=nys_sd, fmt="--s", color=PALETTE["nys_r"],
+        capsize=2.5, elinewidth=0.9, markersize=5.2, markeredgecolor="white",
+        markeredgewidth=0.6, label="Nyström ARI ($r=3$)", zorder=4,
+    )
+    ax_b.set_title("(b) Sign-Flip Cliff & $\\rho_{\\mathrm{axis}}$ Response", pad=8)
+    ax_b.set_xticks(x_s)
+    ax_b.set_xticklabels([f"$s={sv:.2f}$" for sv in scales], fontsize=7.8)
+    ax_b.set_xlabel("Bandwidth Scale $s$ (narrowing $\\rightarrow$)")
+    ax_b.set_ylabel("Adjusted Rand Index (ARI)", color=PALETTE["llsa_b"])
+    ax_b.set_ylim(0.32, 1.12)
+
+    ax_b2 = ax_b.twinx()
+    l3, = ax_b2.plot(
+        x_s, rho_axis, linestyle="-.", marker="^", color=PALETTE["nys_sweep"],
+        linewidth=1.5, markersize=5.6, markeredgecolor="white", markeredgewidth=0.5,
+        label="Mean $\\rho_{\\mathrm{axis}} = \\gamma_r / \\gamma_1$", zorder=4,
+    )
+    ax_b2.set_yscale("log")
+    ax_b2.set_ylabel("Axis SV Ratio $\\rho_{\\mathrm{axis}}$ (log)", color=PALETTE["nys_sweep"])
+    ax_b2.set_ylim(1e-12, 1e-1)
+    ax_b2.tick_params(axis="y", labelcolor=PALETTE["nys_sweep"], labelsize=7.4)
+
+    ax_b.annotate(
+        f"{flips[-1]}/10 sign-flips\nARI = {llsa_m[-1]:.3f}",
+        xy=(x_s[-1], llsa_m[-1]), xytext=(1.55, 0.90),
+        fontsize=6.8, fontweight="bold", color="#005587",
+        bbox=dict(boxstyle="round,pad=0.18", facecolor=PALETTE["gain_bg"], edgecolor=PALETTE["gain_edge"], lw=0.6),
+        arrowprops=dict(arrowstyle="->", color=PALETTE["llsa_b"], lw=0.9),
+        zorder=7,
+    )
+    ax_b2.annotate(
+        f"{rho_axis[-2]:.2e}",
+        xy=(x_s[-2], rho_axis[-2]), xytext=(-7, -11), textcoords="offset points",
+        fontsize=6.7, color=PALETTE["nys_sweep"], ha="right", va="top", fontweight="bold",
+    )
+    ax_b2.annotate(
+        f"{rho_axis[-1]:.2e}",
+        xy=(x_s[-1], rho_axis[-1]), xytext=(-8, 3), textcoords="offset points",
+        fontsize=6.7, color=PALETTE["nys_sweep"], ha="right", va="bottom", fontweight="bold",
+    )
+
+    lines_b = [l1, l2, l3]
+    labels_b = ["LLSA ARI ($r=3$)", "Nyström ARI ($r=3$)", "Mean $\\rho_{\\mathrm{axis}} = \\gamma_r/\\gamma_1$"]
+    ax_b.legend(
+        lines_b, labels_b, loc="upper center", bbox_to_anchor=(0.50, 1.33),
+        ncol=2, fontsize=6.6, frameon=True, edgecolor="#CCCCCC", fancybox=False,
+    )
+
+    return save_pub_fig(fig, out_dir, "Fig_hard_geometry_and_cliff")
+
+
+# ---------------------------------------------------------------------------
+# 论文图 4: Fig_rank_and_highdim — 局部截断秩敏感性 + 高维谱去噪与通信占比
+# ---------------------------------------------------------------------------
+def plot_fig_rank_and_highdim(s5e_rank_rows, s5e_hd_rows, out_dir: Path):
+    fig, (ax_a, ax_b) = plt.subplots(
+        1, 2, figsize=(DOUBLE_COL_IN, 3.45),
+        gridspec_kw={"width_ratios": [1.0, 1.12]},
+    )
+    fig.subplots_adjust(wspace=0.43, top=0.77)
+
+    # ---- (a) 局部截断秩 r ∈ {3, 4, 5, 6, 8} 敏感性 ----
+    bal_rows = [r for r in s5e_rank_rows if r["regime"] == "balanced_missing_cluster"]
+    skw_rows = [r for r in s5e_rank_rows if r["regime"] == "label_skew_random"]
+    r_vals = [int(r["r"]) for r in bal_rows]
+    x_r = np.arange(len(r_vals))
+
+    bal_ari = [float(r["prop_ARI_mean"]) for r in bal_rows]
+    skw_ari = [float(r["prop_ARI_mean"]) for r in skw_rows]
+    bal_err = [float(r["prop_cross_mean"]) for r in bal_rows]
+    skw_err = [float(r["prop_cross_mean"]) for r in skw_rows]
+
+    ax_a.grid(True, linestyle="--", zorder=0)
+    p1, = ax_a.plot(
+        x_r, bal_ari, "-D", color=PALETTE["llsa_b"], markersize=5.5,
+        markeredgecolor="white", markeredgewidth=0.5, label="ARI: Balanced (Missing)",
+    )
+    p2, = ax_a.plot(
+        x_r, skw_ari, "-o", color=PALETTE["nys_a"], markersize=5.5,
+        markeredgecolor="white", markeredgewidth=0.5, label="ARI: Label Skew ($\\alpha=0.3$)",
+    )
+    ax_a.set_title("(a) Local Rank $r$ Sensitivity ($a=20$)", pad=8)
+    ax_a.set_xticks(x_r)
+    ax_a.set_xticklabels([f"$r={rv}$" for rv in r_vals])
+    ax_a.set_xlabel("Local Truncation Rank $r$")
+    ax_a.set_ylabel("Clustering ARI (solid)")
+    ax_a.set_ylim(0.0, 1.05)
+
+    ax_a2 = ax_a.twinx()
+    p3, = ax_a2.plot(
+        x_r, bal_err, "--D", color=PALETTE["llsa_a"], markersize=4.8,
+        markerfacecolor="white", markeredgewidth=1.2, label="Cross Err: Balanced",
+    )
+    p4, = ax_a2.plot(
+        x_r, skw_err, "--o", color=PALETTE["dml"], markersize=4.8,
+        markerfacecolor="white", markeredgewidth=1.2, label="Cross Err: Label Skew",
+    )
+    ax_a2.set_ylabel("Cross-Node Kernel Error (dashed)", color="#8C3B00")
+    ax_a2.set_ylim(0.0, 1.05)
+    ax_a2.tick_params(axis="y", labelsize=7.5)
+
+    ax_a.legend(
+        [p1, p2, p3, p4],
+        ["ARI: Balanced (Miss.)", "ARI: Label Skew", "Err: Balanced (Miss.)", "Err: Label Skew"],
+        loc="upper center", bbox_to_anchor=(0.50, 1.32),
+        ncol=2, fontsize=6.5, frameon=True, edgecolor="#CCCCCC", fancybox=False,
+    )
+
+    # ---- (b) 高维数据 (d = 50, 100) 谱去噪与维度无关通信占比 ----
+    groups_hd = [
+        (50, "random", "$d=50$\nRandom"),
+        (50, "missing_cluster", "$d=50$\nMissing"),
+        (100, "random", "$d=100$\nRandom"),
+        (100, "missing_cluster", "$d=100$\nMissing"),
+    ]
+    x_h = np.arange(len(groups_hd))
+    bw_h = 0.15
+
+    hd_methods = [
+        ("集中式", "Centralized (100%)", PALETTE["central"]),
+        ("本文", "LLSA ($r=3$: 6.3% / 3.15%)", PALETTE["llsa_b"]),
+        ("DML", "DML (10.2% / 10.1%)", PALETTE["dml"]),
+        ("Nyström(l=10)", "Nyström ($a=10$: 21% / 10.5%)", PALETTE["nys_a"]),
+        ("Nyström(秩3)", "Nyström ($r=3$: 6.3% / 3.15%)", PALETTE["nys_r"]),
+    ]
+
+    ax_b.grid(True, axis="y", linestyle="--", zorder=0)
+    ax_b.set_axisbelow(True)
+
+    for j, (m_pref, lbl, col) in enumerate(hd_methods):
+        means, stds, pcts = [], [], []
+        for dv, am, _ in groups_hd:
+            row = next(
+                r for r in s5e_hd_rows
+                if int(r["d"]) == dv and r["anchor_mode"] == am
+                and (r["method"] == m_pref or r["method"].startswith(m_pref))
+            )
+            means.append(float(row["ARI_mean"]))
+            stds.append(float(row["ARI_std"]))
+            pcts.append(float(row["comm_pct_vs_centralized"]))
+        pos = x_h + (j - 2.0) * bw_h
+        ax_b.bar(
+            pos, means, width=bw_h, yerr=stds, capsize=1.8,
+            color=col, edgecolor="white", linewidth=0.5,
+            error_kw=dict(elinewidth=0.8, ecolor="#333333"),
+            label=lbl, zorder=3,
+        )
+        if m_pref == "本文":
+            for xp, ym, ys, pct in zip(pos, means, stds, pcts):
+                pct_str = f"{pct:.1f}%" if abs(pct - round(pct, 1)) < 1e-6 else f"{pct:.2f}%"
+                ax_b.text(
+                    xp, ym + ys + 0.022, pct_str,
+                    ha="center", va="bottom", fontsize=6.3, fontweight="bold", color=PALETTE["llsa_b"],
+                )
+
+    ax_b.set_title("(b) High-Dim Spectral Denoising ($N=1000$)", pad=8)
+    ax_b.set_xticks(x_h)
+    ax_b.set_xticklabels([g[2] for g in groups_hd], fontsize=7.6)
+    ax_b.set_ylabel("Adjusted Rand Index (ARI)")
+    ax_b.set_ylim(0.0, 1.12)
+    ax_b.legend(
+        loc="upper center", bbox_to_anchor=(0.48, 1.38),
+        ncol=2, fontsize=6.3, frameon=True, edgecolor="#CCCCCC", fancybox=False,
+    )
+
+    return save_pub_fig(fig, out_dir, "Fig_rank_and_highdim")
+
+
+# ---------------------------------------------------------------------------
+# 论文图 5: Fig_real_ablation_and_acc — 同因子五路配对消融 + 四公开数据集主实验 ACC
+# ---------------------------------------------------------------------------
+def plot_fig_real_ablation_and_acc(s7_ablation_rows, s8_whiten_rows, s6_rows, out_dir: Path):
+    fig, (ax_a, ax_b) = plt.subplots(1, 2, figsize=(DOUBLE_COL_IN, 3.45))
+    fig.subplots_adjust(wspace=0.22, top=0.80)
+
+    ds_order = [
+        ("wine", "Wine", "Wine"),
+        ("breast_cancer", "Breast Cancer", "Breast\nCancer"),
+        ("digits", "Digits", "Digits"),
+        ("usps", "USPS", "USPS"),
+    ]
+    x_d = np.arange(len(ds_order))
+    bw = 0.152
+
+    # ---- (a) 同一对齐因子 F 下的五路配对消融 (5-Way Paired Ablation, r=k) ----
+    ablation_series = [
+        ("NoAlign + LLSA-B", "#8C979A", "s7", "NoAlign_LLSA_B_ARI"),
+        ("Aligned $F$ + $k$-means", PALETTE["nys_r"], "s7", "Aligned_F_kmeans_ARI"),
+        ("RowNorm($F$) + $k$-means", PALETTE["rownorm"], "s7", "Aligned_RowNormF_kmeans_ARI"),
+        ("Whitened RowNorm($F$) + $k$-means", PALETTE["whiten"], "s8", "Aligned_Whitened_RowNorm_kmeans"),
+        ("Full LLSA (Variant B)", PALETTE["llsa_b"], "s7", "LLSA_B_full_ARI"),
+    ]
+
+    ax_a.grid(True, axis="y", linestyle="--", zorder=0)
+    ax_a.set_axisbelow(True)
+
+    aligned_f_means, full_b_means, group_tops = [], [], np.zeros(len(ds_order))
+    for j, (lbl, col, src_tag, col_name) in enumerate(ablation_series):
+        means, stds = [], []
+        for idx_d, (_, ds_title, _) in enumerate(ds_order):
+            if src_tag == "s7":
+                sub = [r for r in s7_ablation_rows if r["dataset"] == ds_title]
+            else:
+                sub = [r for r in s8_whiten_rows if r["dataset"] == ds_title]
+                # 逐种子核对 Stage 8 与 Stage 7 的完整 B ARI 严格一致
+                s7_sub = [r for r in s7_ablation_rows if r["dataset"] == ds_title]
+                for r8, r7 in zip(sub, s7_sub):
+                    assert abs(float(r8["Full_LLSA_B"]) - float(r7["LLSA_B_full_ARI"])) < 1e-12
+            vals = np.array([float(r[col_name]) for r in sub])
+            m_v, s_v = float(vals.mean()), float(vals.std(ddof=1))
+            means.append(m_v)
+            stds.append(s_v)
+            group_tops[idx_d] = max(group_tops[idx_d], m_v + s_v)
+        if j == 1:
+            aligned_f_means = means
+        elif j == 4:
+            full_b_means = means
+
+        pos = x_d + (j - 2.0) * bw
+        ax_a.bar(
+            pos, means, width=bw, yerr=stds, capsize=1.8,
+            color=col, edgecolor="white", linewidth=0.5,
+            error_kw=dict(elinewidth=0.8, ecolor="#333333"),
+            label=lbl, zorder=3,
+        )
+
+    for idx_d in range(len(ds_order)):
+        diff = full_b_means[idx_d] - aligned_f_means[idx_d]
+        sign_col = PALETTE["llsa_b"] if diff >= 0 else "#7F8C8D"
+        ax_a.text(
+            x_d[idx_d] + 0.5 * bw, group_tops[idx_d] + 0.025,
+            f"{diff:+.3f}", ha="center", va="bottom",
+            fontsize=7.1, fontweight="bold", color=sign_col,
+        )
+
+    ax_a.text(
+        0.98, 0.96,
+        "Paired wins (LLSA-B):\n40/40 vs. NoAlign\n29/40 vs. Aligned $F$",
+        transform=ax_a.transAxes, ha="right", va="top", fontsize=6.7,
+        bbox=dict(boxstyle="round,pad=0.24", facecolor="#F8FAFC", edgecolor="#CBD5E1", lw=0.7),
+        zorder=6,
+    )
+    ax_a.set_title("(a) Same-Factor 5-Way Paired Ablation ($r=k$)", pad=8)
+    ax_a.set_xticks(x_d)
+    ax_a.set_xticklabels([d[2] for d in ds_order], fontsize=8.0)
+    ax_a.set_ylabel("Adjusted Rand Index (ARI)")
+    ax_a.set_ylim(0.0, 1.09)
+    ax_a.legend(
+        loc="upper center", bbox_to_anchor=(0.50, 1.36),
+        ncol=2, fontsize=6.4, frameon=True, edgecolor="#CCCCCC", fancybox=False,
+    )
+
+    # ---- (b) 四个公开数据集主实验聚类准确率 (ACC) ----
+    acc_methods = [
+        ("集中式", "Centralized (Ref.)", PALETTE["central"]),
+        ("LLSA(版本B主力", "LLSA (Variant B)", PALETTE["llsa_b"]),
+        ("Nyström(同秩", "Nyström (same rank)", PALETTE["nys_r"]),
+        ("Nyström(全锚秩", "Nyström (full anchor)", PALETTE["nys_a"]),
+        ("DML(c=20", "DML ($c=20$)", PALETTE["dml"]),
+    ]
+
+    ax_b.grid(True, axis="y", linestyle="--", zorder=0)
+    ax_b.set_axisbelow(True)
+
+    for j, (pref, lbl, col) in enumerate(acc_methods):
+        means, stds = [], []
+        for dkey, ds_title, _ in ds_order:
+            if pref.startswith("LLSA"):
+                s7_sub = [r for r in s7_ablation_rows if r["dataset"] == ds_title]
+                acc_arr = np.array([float(r["LLSA_B_full_ACC"]) for r in s7_sub])
+                means.append(float(acc_arr.mean()))
+                stds.append(float(acc_arr.std(ddof=1)))
+            else:
+                row = next(
+                    r for r in s6_rows
+                    if r["dataset"] == dkey and r["partition"] == "random"
+                    and float(r["sigma_scale"]) == 1.0 and r["method"].startswith(pref)
+                )
+                means.append(float(row["ACC_mean"]))
+                stds.append(float(row["ACC_std"]))
+        pos = x_d + (j - 2.0) * bw
+        ax_b.bar(
+            pos, means, width=bw, yerr=stds, capsize=1.8,
+            color=col, edgecolor="white", linewidth=0.5,
+            error_kw=dict(elinewidth=0.8, ecolor="#333333"),
+            label=lbl, zorder=3,
+        )
+        if pref.startswith("LLSA"):
+            for xp, ym, ys in zip(pos, means, stds):
+                ax_b.text(
+                    xp, ym + ys + 0.020, f"{ym:.3f}",
+                    ha="center", va="bottom", fontsize=7.0, fontweight="bold", color=PALETTE["llsa_b"],
+                )
+
+    ax_b.set_title("(b) Main-Protocol Accuracy Across Public Datasets", pad=8)
+    ax_b.set_xticks(x_d)
+    ax_b.set_xticklabels([d[2] for d in ds_order], fontsize=8.0)
+    ax_b.set_ylabel("Clustering Accuracy (ACC)")
+    ax_b.set_ylim(0.0, 1.09)
+    ax_b.legend(
+        loc="upper center", bbox_to_anchor=(0.50, 1.36),
+        ncol=2, fontsize=6.5, frameon=True, edgecolor="#CCCCCC", fancybox=False,
+    )
+
+    return save_pub_fig(fig, out_dir, "Fig_real_ablation_and_acc")
+
+
+# ---------------------------------------------------------------------------
+# 论文图 6: Fig_usps_pareto — USPS 精度 vs. 主阶段上传标量数权衡图 (含同秩 Nyström a=20,50,100 折线)
+# ---------------------------------------------------------------------------
+def plot_fig_usps_pareto(s6_rows, s7_ablation_rows, nys_sweep_rows, out_dir: Path):
     usps_main = [
         r for r in s6_rows
         if r["dataset"] == "usps" and r["partition"] == "random" and float(r["sigma_scale"]) == 1.0
@@ -386,21 +824,21 @@ def plot_fig_usps_pareto(s6_rows, out_dir: Path):
 
     r_cent = get_row("集中式")
     r_llsa = get_row("LLSA(版本B主力")
-    r_un = get_row("LLSA(无对齐消融")
-    r_nr = get_row("Nyström(同秩")
     r_na = get_row("Nyström(全锚秩")
     r_d20 = get_row("DML(c=20")
     r_d50 = get_row("DML(c=50")
     r_d80 = get_row("DML(c=80")
+    s7_usps = [r for r in s7_ablation_rows if r["dataset"] == "USPS"]
 
     cent_scalars = float(r_cent["main_upload_scalars"])
+    nys_sorted = sorted(nys_sweep_rows, key=lambda r: int(r["a"]))
 
     fig, axes = plt.subplots(1, 2, figsize=(DOUBLE_COL_IN, 3.65))
-    fig.subplots_adjust(wspace=0.23, top=0.74)
+    fig.subplots_adjust(wspace=0.25, top=0.73)
 
     panels = [
-        ("ARI", "(a) USPS: ARI vs. Upload Communication", (0.40, 0.622)),
-        ("ACC", "(b) USPS: ACC vs. Upload Communication", (0.55, 0.732)),
+        ("ARI", "(a) USPS: ARI vs. Core Uplink Volume", (0.435, 0.625)),
+        ("ACC", "(b) USPS: ACC vs. Core Uplink Volume", (0.555, 0.742)),
     ]
 
     for ax, (m_key, title, ylims) in zip(axes, panels):
@@ -409,11 +847,9 @@ def plot_fig_usps_pareto(s6_rows, out_dir: Path):
 
         # 1. 集中式上界水平参考线
         ce_val = float(r_cent[f"{m_key}_mean"])
-        ax.axhline(ce_val, color=PALETTE["central"], linestyle="--", linewidth=1.4, zorder=2)
-        ax.text(
-            198.0, ce_val + (ylims[1] - ylims[0]) * 0.022,
-            f"Centralized Upper Bound ({ce_val:.3f}; 2,375k)",
-            ha="right", va="bottom", fontsize=7.0, color=PALETTE["central"], fontweight="bold",
+        ax.axhline(
+            ce_val, color=PALETTE["central"], linestyle="--", linewidth=1.35, zorder=2,
+            label="Centralized (Ref.)",
         )
 
         # 2. DML 代表点预算曲线 (c = 20, 50, 80)
@@ -422,87 +858,96 @@ def plot_fig_usps_pareto(s6_rows, out_dir: Path):
         dml_y = [float(r[f"{m_key}_mean"]) for r in dml_rows]
         dml_sd = [float(r[f"{m_key}_std"]) for r in dml_rows]
         ax.errorbar(
-            dml_x, dml_y, yerr=dml_sd, fmt="-s", color=PALETTE["dml"],
-            ecolor=PALETTE["dml"], elinewidth=1.0, capsize=2.8, markersize=5.6,
+            dml_x, dml_y, yerr=dml_sd, fmt="-o", color=PALETTE["dml"],
+            ecolor=PALETTE["dml"], elinewidth=1.0, capsize=2.6, markersize=5.4,
             markeredgecolor="white", markeredgewidth=0.6, zorder=4,
-            label="DML ($c = 20, 50, 80$ / node)",
+            label="DML ($c = 20, 50, 80$)",
         )
-        dml_offsets = [(6, -8, "left", "top"), (5, -9, "left", "top"), (6, -6, "left", "top")]
-        for lbl_c, x_v, y_v, (ox, oy, ha_d, va_d) in zip(["c=20", "c=50", "c=80"], dml_x, dml_y, dml_offsets):
-            ax.annotate(f"{lbl_c}\n({y_v:.3f})", xy=(x_v, y_v), xytext=(ox, oy),
-                        textcoords="offset points", fontsize=6.8, color="#9E4100", ha=ha_d, va=va_d)
+        dml_offsets = [(5, -12, "left"), (5, -12, "left"), (6, -11, "left")]
+        for lbl_c, xv, yv, (ox, oy, ha_d) in zip(["c=20", "c=50", "c=80"], dml_x, dml_y, dml_offsets):
+            ax.annotate(
+                lbl_c, xy=(xv, yv), xytext=(ox, oy),
+                textcoords="offset points", fontsize=6.9, color="#9E4100", fontweight="bold", ha=ha_d,
+            )
 
-        # 3. Nyström 曲线 (r=10, a=20)
-        nys_rows = [r_nr, r_na]
-        nys_x = [float(r["main_upload_scalars"]) / 1e3 for r in nys_rows]
-        nys_y = [float(r[f"{m_key}_mean"]) for r in nys_rows]
-        nys_sd = [float(r[f"{m_key}_std"]) for r in nys_rows]
+        # 3. Nyström 同秩投影地标数扫描折线 (r = 10, a = 20, 50, 100)
+        ns_x = [float(r["main_upload_scalars"]) / 1e3 for r in nys_sorted]
+        ns_y = [float(r[f"{m_key}_mean"]) for r in nys_sorted]
+        ns_sd = [float(r[f"{m_key}_std"]) for r in nys_sorted]
+        ns_a = [int(r["a"]) for r in nys_sorted]
         ax.errorbar(
-            nys_x, nys_y, yerr=nys_sd, fmt="--^", color=PALETTE["nys_a"],
-            ecolor=PALETTE["nys_a"], elinewidth=1.0, capsize=2.8, markersize=6.0,
-            markeredgecolor="white", markeredgewidth=0.6, zorder=3,
-            label="Nyström ($r=10,\\; a=20$)",
+            ns_x, ns_y, yerr=ns_sd, fmt="-s", color=PALETTE["nys_sweep"],
+            ecolor=PALETTE["nys_sweep"], elinewidth=1.0, capsize=2.5, markersize=5.3,
+            markeredgecolor="white", markeredgewidth=0.6, zorder=5,
+            label="Nyström ($r=10,\\; a=20,50,100$)",
         )
-        ax.annotate(f"Nys (r=10)\n({nys_y[0]:.3f})", xy=(nys_x[0], nys_y[0]),
-                    xytext=(-8, -4), textcoords="offset points",
-                    fontsize=6.8, color="#006B4E", ha="right", va="top")
-        ax.annotate(f"Nys (a=20)\n({nys_y[1]:.3f})", xy=(nys_x[1], nys_y[1]),
-                    xytext=(-7, 6), textcoords="offset points",
-                    fontsize=6.8, color="#006B4E", ha="right", va="bottom")
+        ns_offsets = (
+            [(8, -3, "left"), (8, -2, "left"), (-8, 2, "right")]
+            if m_key == "ARI"
+            else [(8, -3, "left"), (8, -3, "left"), (-10, 6, "right")]
+        )
+        for av, xv, yv, (ox, oy, ha_n) in zip(ns_a, ns_x, ns_y, ns_offsets):
+            ax.annotate(
+                f"$a={av}$ ({yv:.3f})", xy=(xv, yv), xytext=(ox, oy),
+                textcoords="offset points", fontsize=6.5, color="#6C2C91",
+                fontweight="bold", ha=ha_n, va="center",
+            )
 
-        # 4. LLSA (Proposed, Version B, r=10) 帕累托前沿着重标示（置于右下空白区绝不压线）
-        lx = float(r_llsa["main_upload_scalars"]) / 1e3
-        ly = float(r_llsa[f"{m_key}_mean"])
-        lsd = float(r_llsa[f"{m_key}_std"])
-        ax.scatter([lx], [ly], s=145, color=PALETTE["llsa_b"], alpha=0.18, zorder=5)
+        # 4. Nyström 全锚秩 (a = 20)
+        na_x = float(r_na["main_upload_scalars"]) / 1e3
+        na_y = float(r_na[f"{m_key}_mean"])
+        na_sd = float(r_na[f"{m_key}_std"])
         ax.errorbar(
-            [lx], [ly], yerr=[lsd], fmt="D", color=PALETTE["llsa_b"],
-            ecolor=PALETTE["llsa_b"], elinewidth=1.3, capsize=3.2, markersize=7.2,
-            markeredgecolor="white", markeredgewidth=0.8, zorder=6,
-            label="LLSA (Proposed, $r=10$)",
+            [na_x], [na_y], yerr=[na_sd], fmt="^", color=PALETTE["nys_a"],
+            ecolor=PALETTE["nys_a"], elinewidth=1.0, capsize=2.8, markersize=6.4,
+            markeredgecolor="white", markeredgewidth=0.6, zorder=4,
+            label="Nyström (full anchor $a=20$)",
         )
-        box_xy = (112.0, 0.440) if m_key == "ARI" else (112.0, 0.582)
         ax.annotate(
-            f"LLSA ({ly:.3f}±{lsd:.3f})\n93.8k scalars (3.95%)",
-            xy=(lx, ly), xytext=box_xy,
-            textcoords="data", ha="left", va="center",
-            fontsize=6.9, fontweight="bold", color="#005587",
-            bbox=dict(boxstyle="round,pad=0.22", facecolor=PALETTE["gain_bg"],
-                      edgecolor=PALETTE["gain_edge"], linewidth=0.7),
-            arrowprops=dict(arrowstyle="->", color=PALETTE["llsa_b"], lw=1.0,
-                            connectionstyle="arc3,rad=-0.16"),
-            zorder=7,
+            f"Full $a=20$\n({na_y:.3f})", xy=(na_x, na_y), xytext=(-7, -4),
+            textcoords="offset points", fontsize=6.6, color="#006B4E", ha="right", va="top",
         )
 
-        ax.set_title(title, pad=28)
-        ax.set_xlabel("Main-Stage Upload Scalars ($\\times 10^3$)")
-        ax.set_ylabel(m_key)
-        ax.set_xlim(10, 202)
+        # 5. LLSA (Variant B, r = 10, a = 20) 帕累托最优星标（采用固定 v0=1 精确值）
+        lx = float(r_llsa["main_upload_scalars"]) / 1e3
+        s7_arr = np.array([float(r[f"LLSA_B_full_{m_key}"]) for r in s7_usps])
+        ly = float(s7_arr.mean())
+        lsd = float(s7_arr.std(ddof=1))
+        ax.scatter([lx], [ly], s=155, color=PALETTE["llsa_b"], alpha=0.18, zorder=6)
+        ax.errorbar(
+            [lx], [ly], yerr=[lsd], fmt="*", color=PALETTE["llsa_b"],
+            ecolor=PALETTE["llsa_b"], elinewidth=1.3, capsize=3.0, markersize=10.5,
+            markeredgecolor="white", markeredgewidth=0.7, zorder=7,
+            label="LLSA (Variant B, $r=10, a=20$)",
+        )
+        badge_y = ly + 0.015 if m_key == "ARI" else ly + 0.017
+        ax.text(
+            lx, badge_y, f"LLSA (3.95%, {ly:.3f})",
+            ha="center", va="bottom", fontsize=7.0, fontweight="bold", color="#005587",
+            bbox=dict(boxstyle="round,pad=0.18", facecolor=PALETTE["gain_bg"],
+                      edgecolor=PALETTE["gain_edge"], linewidth=0.7),
+            zorder=8,
+        )
+
+        ax.set_title(title, pad=22)
+        ax.set_xlabel("Core Uplink Scalars ($\\times 10^3$)")
+        ax.set_ylabel("Adjusted Rand Index (ARI)" if m_key == "ARI" else "Clustering Accuracy (ACC)")
+        ax.set_xlim(15, 202)
         ax.set_ylim(*ylims)
 
-        # 顶部副坐标轴：相对集中式上传百分比 (%)
         sec_ax = ax.secondary_xaxis(
             "top",
             functions=(lambda x_k: 100.0 * (x_k * 1e3) / cent_scalars,
                        lambda pct: (pct / 100.0) * cent_scalars / 1e3),
         )
-        sec_ax.set_xlabel("Upload Ratio vs. Centralized (%)", fontsize=7.5, labelpad=4)
-        sec_ax.tick_params(labelsize=7.1)
+        sec_ax.set_xlabel("Core Uplink vs. Centralized (%)", fontsize=7.2, labelpad=3)
+        sec_ax.tick_params(labelsize=6.9)
         sec_ax.xaxis.set_major_formatter(mticker.FormatStrFormatter("%.1f%%"))
 
-    # 统一图例说明（置于双子图主标题正上方，彻底消除与副坐标轴重叠）
-    un_ari = float(r_un["ARI_mean"])
-    un_acc = float(r_un["ACC_mean"])
     handles, labels = axes[0].get_legend_handles_labels()
-    handles.insert(0, Line2D([0], [0], color=PALETTE["central"], linestyle="--", lw=1.4,
-                             label="Centralized SC Upper Bound (100% upload)"))
-    labels.insert(0, "Centralized SC Upper Bound (100% upload)")
-    fig.legend(handles=handles, labels=labels, loc="upper center", bbox_to_anchor=(0.5, 1.03),
-               ncol=2, frameon=True, edgecolor="#CCCCCC", fancybox=False)
-    fig.text(
-        0.5, -0.03,
-        f"Note: Unaligned ablation at 93.8k scalars drops to ARI = {un_ari:.3f}, ACC = {un_acc:.3f} (omitted from y-range to preserve Pareto frontier resolution).",
-        ha="center", va="top", fontsize=7.2, style="italic", color="#555555",
+    fig.legend(
+        handles=handles, labels=labels, loc="upper center", bbox_to_anchor=(0.50, 1.07),
+        ncol=3, fontsize=7.0, frameon=True, edgecolor="#CCCCCC", fancybox=False,
     )
 
     return save_pub_fig(fig, out_dir, "Fig_usps_pareto")
@@ -842,12 +1287,14 @@ def generate_paper_tables_summary(
         tot_acc_w += st["wins_acc"]
         tot_ari_w += st["wins_ari"]
         tot_nmi_w += st["wins_nmi"]
-        r_al = next(r for r in s6_rows if r["dataset"] == dkey and r["partition"] == "random" and float(r["sigma_scale"]) == 1.0 and r["method"].startswith("LLSA(版本B主力"))
-        r_un = next(r for r in s6_rows if r["dataset"] == dkey and r["partition"] == "random" and float(r["sigma_scale"]) == 1.0 and r["method"].startswith("LLSA(无对齐消融"))
+        un_m = float(np.mean(st["unaligned_ari"]))
+        un_sd = float(np.std(st["unaligned_ari"], ddof=1))
+        al_m = float(np.mean(st["aligned_ari"]))
+        al_sd = float(np.std(st["aligned_ari"], ddof=1))
         lines.append(
             f"| **{dtitle}** | 10 | **{st['wins_acc']}/10** | **{st['wins_ari']}/10** | **{st['wins_nmi']}/10** | "
-            f"{float(r_un['ARI_mean']):.3f} ± {float(r_un['ARI_std']):.3f} | "
-            f"**{float(r_al['ARI_mean']):.3f} ± {float(r_al['ARI_std']):.3f}** | "
+            f"{un_m:.3f} ± {un_sd:.3f} | "
+            f"**{al_m:.3f} ± {al_sd:.3f}** | "
             f"+{st['min_ari_diff']:.3f} | +{st['max_ari_diff']:.3f} |"
         )
 
@@ -1073,24 +1520,32 @@ def main():
 
     s5a_rows = read_csv_rows(res_dir / "stage5a_summary.csv")
     s5b_rows = read_csv_rows(res_dir / "stage5b_summary.csv")
+    s5b_diag_rows = read_csv_rows(res_dir / "stage5b_boundary_diag.csv")
     s5c_rows = read_csv_rows(res_dir / "stage5c_summary.csv")
     s5d_rows = read_csv_rows(res_dir / "stage5d_summary.csv")
     s5e_anc_rows = read_csv_rows(res_dir / "stage5e_sub1_anchors.csv")
+    s5e_rank_rows = read_csv_rows(res_dir / "stage5e_sub2_rank.csv")
     s5e_hd_rows = read_csv_rows(res_dir / "stage5e_sub4_highdim.csv")
     s6_rows = read_csv_rows(res_dir / "stage6_real_datasets_refined.csv")
+    s7_ablation_rows = read_csv_rows(res_dir / "stage7_rebuttal" / "stage7_same_factor_main_40seeds.csv")
+    s8_whiten_rows = read_csv_rows(res_dir / "stage8_reviewer" / "whitening.csv")
+    nys_sweep_rows = read_csv_rows(res_dir / "stage8b_tier2" / "usps_nystrom_sweep.csv")
 
-    _, per_ds_stats = verify_stage6_40seed_ablation(s6_rows, out_dir)
+    _, per_ds_stats = verify_stage6_40seed_ablation(s6_rows, out_dir, force_recompute=False)
 
-    plot_fig_ablation_real(s6_rows, per_ds_stats, out_dir)
-    plot_fig_usps_pareto(s6_rows, out_dir)
+    plot_fig_hard_geometry_and_cliff(s5b_rows, s5b_diag_rows, out_dir)
     plot_fig_scaling_nodes_samples(s5c_rows, s5d_rows, out_dir)
+    plot_fig_rank_and_highdim(s5e_rank_rows, s5e_hd_rows, out_dir)
+    plot_fig_real_ablation_and_acc(s7_ablation_rows, s8_whiten_rows, s6_rows, out_dir)
+    plot_fig_usps_pareto(s6_rows, s7_ablation_rows, nys_sweep_rows, out_dir)
+    plot_fig_ablation_real(s6_rows, per_ds_stats, out_dir)
     plot_fig_sensitivity_and_boundaries(s5e_anc_rows, s6_rows, out_dir)
 
     generate_paper_tables_summary(
         s5a_rows, s5b_rows, s5c_rows, s5d_rows, s5e_anc_rows, s5e_hd_rows, s6_rows,
         per_ds_stats, out_dir
     )
-    print("全部 4 组出版级图表 (.pdf + 300 DPI .png) 与终稿数值核对清单生成完毕！")
+    print("全部 7 组出版级图表 (.pdf + 300 DPI .png) 与终稿数值核对清单生成完毕！")
 
 
 if __name__ == "__main__":

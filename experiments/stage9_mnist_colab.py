@@ -33,18 +33,34 @@ def log(message):
 
 
 def load_mnist(smoke):
-    # OpenML caches the ARFF. Cache the deterministic subset as well to avoid parsing
-    # 70,000 rows on every smoke test. No labels enter subset selection or scaling.
-    cache = Path(get_data_home()) / "stage9_openml554_v1_smoke2000_seed0.npz"
+    # OpenML mnist_784 v1 is the standard 70,000-sample Yann LeCun MNIST concatenation
+    # [train (60,000); test (10,000)]. Cache both raw archive and 2,000-sample smoke subset
+    # under gitignored data_cache/ so local smoke runs complete in seconds without pandas.
+    cache_root = Path(__file__).resolve().parents[1] / "data_cache"
+    data_home = cache_root / "openml_raw"
+    data_home.mkdir(parents=True, exist_ok=True)
+    cache = data_home / "stage9_openml554_v1_smoke2000_seed0.npz"
+    npz_archive = cache_root / "mnist.npz"
     if smoke and cache.exists():
         with np.load(cache, allow_pickle=False) as saved:
             pixels, labels = saved["pixels"], saved["labels"]
     else:
-        log("Loading OpenML mnist_784 v1 (first download/ARFF parse can take several minutes)")
-        data = fetch_openml("mnist_784", version=1, as_frame=False, parser="auto")
-        if data.data.shape != (FULL_N, FEATURES):
-            raise ValueError(f"Unexpected MNIST shape: {data.data.shape}")
-        pixels, labels = data.data, np.asarray(data.target, dtype=np.int64)
+        if npz_archive.exists():
+            log(f"Loading cached MNIST archive {npz_archive}")
+            with np.load(npz_archive, allow_pickle=False) as arch:
+                x_tr, y_tr = arch["x_train"], arch["y_train"]
+                x_te, y_te = arch["x_test"], arch["y_test"]
+            pixels = np.vstack([x_tr.reshape(len(x_tr), FEATURES), x_te.reshape(len(x_te), FEATURES)])
+            labels = np.concatenate([y_tr, y_te]).astype(np.int64)
+        else:
+            log("Loading OpenML mnist_784 v1 (first download/ARFF parse can take several minutes)")
+            try:
+                data = fetch_openml("mnist_784", version=1, as_frame=False, parser="auto", data_home=str(data_home))
+            except ImportError:
+                data = fetch_openml("mnist_784", version=1, as_frame=False, parser="liac-arff", data_home=str(data_home))
+            if data.data.shape != (FULL_N, FEATURES):
+                raise ValueError(f"Unexpected MNIST shape: {data.data.shape}")
+            pixels, labels = data.data, np.asarray(data.target, dtype=np.int64)
         if smoke:
             idx = np.sort(np.random.default_rng(0).choice(FULL_N, 2000, replace=False))
             pixels, labels = pixels[idx], labels[idx]
@@ -85,7 +101,30 @@ def hardware():
                 break
     cores = os.cpu_count()
     usable = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else cores
-    memory = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 1e9
+    if hasattr(os, "sysconf"):
+        memory = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 1e9
+    elif os.name == "nt":
+        import ctypes
+
+        class _MEMORYSTATUSEX(ctypes.Structure):
+            _fields_ = [
+                ("dwLength", ctypes.c_ulong),
+                ("dwMemoryLoad", ctypes.c_ulong),
+                ("ullTotalPhys", ctypes.c_ulonglong),
+                ("ullAvailPhys", ctypes.c_ulonglong),
+                ("ullTotalPageFile", ctypes.c_ulonglong),
+                ("ullAvailPageFile", ctypes.c_ulonglong),
+                ("ullTotalVirtual", ctypes.c_ulonglong),
+                ("ullAvailVirtual", ctypes.c_ulonglong),
+                ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+            ]
+
+        stat = _MEMORYSTATUSEX()
+        stat.dwLength = ctypes.sizeof(_MEMORYSTATUSEX)
+        ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat))
+        memory = stat.ullTotalPhys / 1e9
+    else:
+        memory = float("nan")
     return (f"CPU: {cpu}; logical CPUs: {cores} ({usable} available); "
             f"system RAM: {memory:.2f} GB; Python {platform.python_version()}, "
             f"NumPy {np.__version__}, SciPy {scipy.__version__}, scikit-learn {sklearn.__version__}; "

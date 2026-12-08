@@ -18,7 +18,7 @@
 import warnings
 
 import numpy as np
-from scipy.sparse.linalg import eigsh
+from scipy.sparse.linalg import LinearOperator, eigsh
 
 from .kernels import gaussian_kernel
 from .metrics import CostTracker
@@ -165,16 +165,113 @@ def anchor_residuals(A_list, ref_idx):
 # ---------------------------------------------------------------------------
 # 第 4 步：服务器端谱聚类（版本 A 显式重建版 vs 版本 B 极速对偶版）
 # ---------------------------------------------------------------------------
+def solve_clipped_matrix_free(F, k, chunk_size=256, seed=0, n_init=20):
+    """
+    分块流式无显式存储截零谱聚类求解器（O(N^2 r) 时间、O(N r + B N) 内存）：
+      1. 不显式构造 N×N 矩阵 W_hat^+ = max(F F^T, 0)；
+      2. 按行分块（块大小 B = chunk_size）复用单一 (B, N) 缓冲区计算截零度向量 d^+ = W_hat^+ 1_N，
+         同时流式统计负边权占比与最小值；
+      3. 构造 scipy.sparse.linalg.LinearOperator 实现归一化矩阵向量乘
+         v -> D_+^(-1/2) max(F F^T, 0) D_+^(-1/2) v，
+         交给 eigsh（固定 v0 = np.ones(N)）求前 k 大特征对；
+      4. 按行 L2 单位化后执行 KMeans(n_init=n_init)。
+    """
+    F = np.asarray(F, dtype=np.float64)
+    if F.ndim != 2:
+        raise ValueError(f"期望二维因子矩阵 F (N, r)，实际形状 {F.shape}")
+    N, _ = F.shape
+    if k > N:
+        raise ValueError(f"簇数 k={k} 超过样本总数 N={N}")
+    if chunk_size <= 0:
+        raise ValueError(f"chunk_size={chunk_size} 必须为正整数")
+    if k >= N - 1:
+        return server_sc_explicit(F, k, clip_zero=True, seed=seed, n_init=n_init)
+
+    B = min(int(chunk_size), N)
+    FT = np.ascontiguousarray(F.T)
+    buf = np.empty((B, N), dtype=np.float64)
+    d = np.empty(N, dtype=np.float64)
+    neg_count = 0
+    k_min = np.inf
+
+    for start in range(0, N, B):
+        end = min(start + B, N)
+        sub = buf[:end - start]
+        np.matmul(F[start:end], FT, out=sub)
+        neg_count += int(np.count_nonzero(sub < 0.0))
+        block_min = float(sub.min())
+        if block_min < k_min:
+            k_min = block_min
+        np.maximum(sub, 0.0, out=sub)
+        d[start:end] = sub.sum(axis=1)
+
+    neg_ratio = float(neg_count) / float(N * N)
+    d_min = float(d.min())
+    if d_min <= 0.0:
+        warnings.warn(f"分块流式截零度向量出现非正值 d.min()={d_min:.3e}，已安全截断到 1e-12")
+    d_safe = np.maximum(d, 1e-12)
+    inv_sqrt = 1.0 / np.sqrt(d_safe)
+
+    scaled_buf = np.empty(N, dtype=np.float64)
+    chunk_mv = np.empty(B, dtype=np.float64)
+
+    def _matvec(v):
+        v_arr = np.asarray(v, dtype=np.float64)
+        np.multiply(inv_sqrt, v_arr.reshape(-1), out=scaled_buf)
+        out = np.empty(N, dtype=np.float64)
+        for start in range(0, N, B):
+            end = min(start + B, N)
+            m_b = end - start
+            sub = buf[:m_b]
+            mv = chunk_mv[:m_b]
+            np.matmul(F[start:end], FT, out=sub)
+            np.maximum(sub, 0.0, out=sub)
+            np.matmul(sub, scaled_buf, out=mv)
+            np.multiply(mv, inv_sqrt[start:end], out=out[start:end])
+        return out.reshape(v_arr.shape)
+
+    op = LinearOperator(shape=(N, N), matvec=_matvec, rmatvec=_matvec, dtype=np.float64)
+    ncv = min(N, max(4 * k, 32))
+    vals, vecs = eigsh(
+        op,
+        k=k,
+        which="LA",
+        v0=np.ones(N, dtype=np.float64),
+        ncv=ncv,
+        tol=1e-13,
+    )
+    idx = np.argsort(vals)[::-1]
+    lam_K = vals[idx]
+    U_K = vecs[:, idx]
+    lam_max = float(lam_K[0])
+    labels = rownorm_kmeans(U_K, k, seed=seed, n_init=n_init)
+
+    return {
+        "labels": labels,
+        "U": U_K,
+        "eigvals": lam_K,
+        "lam_max": lam_max,
+        "d": d,
+        "d_min": d_min,
+        "neg_ratio": neg_ratio,
+        "k_min": float(k_min),
+        "chunk_size": B,
+    }
+
+
 def server_sc_explicit(Phi_hat, K, clip_zero=False, seed=0, n_init=20,
-                       dense_threshold=2500):
+                       dense_threshold=2500, matrix_free=False, chunk_size=256):
     """
-    版本 A（显式重建版，O(N^2) 内存与计算，仅用于小样本误差核验与大样本内存/耗时对照）：
-      1. 显式展开 K_hat = Phi_hat @ Phi_hat.T  (N, N)，统计负边权占比与最小值；
-      2. 若 clip_zero=True，则把负边权截断为 0（破坏精确低秩结构，改变度向量）；
-      3. 构造 L_sym = D^(-1/2) K_hat D^(-1/2)  (N, N)，取前 K 大特征向量 U_K (N, K)
-         （当 N > dense_threshold 时自动切换为 eigsh 只求前 K 个，避免稠密 eigh 卡死）；
-      4. 按行 L2 单位化后执行 KMeans(n_init=20)。
+    版本 A（重建截零诊断版）：
+      - 当 clip_zero=True 且 matrix_free=True 时，调用分块流式 LinearOperator 求解器
+        solve_clipped_matrix_free（O(N r + B N) 内存，无需展开 N×N 矩阵）；
+      - 默认 matrix_free=False 时，显式展开 K_hat = Phi_hat @ Phi_hat.T (N, N)（O(N^2) 内存与计算），
+        用于小样本精确核验与大样本内存/耗时对照。
     """
+    if clip_zero and matrix_free:
+        return solve_clipped_matrix_free(
+            Phi_hat, K, chunk_size=chunk_size, seed=seed, n_init=n_init
+        )
     N, r = Phi_hat.shape
     if K > N:
         raise ValueError(f"簇数 K={K} 超过样本总数 N={N}")
@@ -272,11 +369,13 @@ def server_sc_dual(Phi_hat, K, seed=0, n_init=20, pf_warn_tol=1.01):
 
 def proposed_sc(dd, K, A, sigma, r, version="B", clip_zero=False,
                 use_procrustes=True, ref_idx=None, seed=0, n_init=20,
-                dense_threshold=1000, gamma_ratio_warn=1e-2):
+                dense_threshold=1000, gamma_ratio_warn=1e-2,
+                matrix_free=False, chunk_size=256):
     """
     本文方法完整端到端入口（第 0~4 步）：
-      version="B" : 默认使用 O(N r^2) 极速对偶版（禁止与 clip_zero=True 同时开启）
-      version="A" : 使用 O(N^2) 显式重建版（支持 clip_zero=True/False）
+      version="B"    : 默认使用 O(N r^2) 极速对偶版（禁止与 clip_zero=True 同时开启）
+      version="A"    : 重建版（支持 clip_zero=True/False；若 clip_zero=True 且 matrix_free=True 则走分块流式版）
+      version="A_mf" : 直接调用分块流式无显式存储截零版 solve_clipped_matrix_free（隐含 clip_zero=True）
     """
     fit_out = proposed_fit(dd, A, sigma, r, use_procrustes=use_procrustes,
                            ref_idx=ref_idx, dense_threshold=dense_threshold,
@@ -287,12 +386,17 @@ def proposed_sc(dd, K, A, sigma, r, version="B", clip_zero=False,
     with ct.timer("server_sc"):
         if version == "B":
             if clip_zero:
-                raise ValueError("版本 B 不展开 N×N 核矩阵，无法对逐元素边权做 clip_zero；请改用 version='A'")
+                raise ValueError("版本 B 不展开 N×N 核矩阵，无法对逐元素边权做 clip_zero；请改用 version='A' 或 'A_mf'")
             sc_out = server_sc_dual(Phi_hat, K, seed=seed, n_init=n_init)
         elif version == "A":
             sc_out = server_sc_explicit(Phi_hat, K, clip_zero=clip_zero,
-                                        seed=seed, n_init=n_init)
+                                        seed=seed, n_init=n_init,
+                                        matrix_free=matrix_free, chunk_size=chunk_size)
+        elif version == "A_mf":
+            clip_zero = True
+            sc_out = solve_clipped_matrix_free(Phi_hat, K, chunk_size=chunk_size,
+                                               seed=seed, n_init=n_init)
         else:
-            raise ValueError(f"未知 version={version}，应为 'A' 或 'B'")
+            raise ValueError(f"未知 version={version}，应为 'A'、'A_mf' 或 'B'")
 
     return {**fit_out, **sc_out, "version": version, "clip_zero": clip_zero}

@@ -16,7 +16,10 @@ Usage Examples:
   4. Reproduce real-world public dataset experiments (Stage 6: Wine, WDBC, Digits, USPS):
        python reproduce.py --mode real
 
-  5. Full end-to-end reproduction (Stages 1-6 + Paper Figures):
+  5. Reproduce reviewer rebuttal & Tier 1/2 upgrades (Stages 7, 8, 8b):
+       python reproduce.py --mode review
+
+  6. Full end-to-end reproduction (Stages 1-8b + Paper Figures):
        python reproduce.py --mode all
 """
 import argparse
@@ -33,6 +36,7 @@ STAGES_VERIFY = [
     ("Stage 3: Local Low-Rank Procrustes Alignment Check", ["experiments.stage3_check"]),
     ("Stage 4: O(Nr^2) Dual Graph Laplacian Equivalence (<1e-12) Check", ["experiments.stage4_check"]),
     ("Stage 6: Acceptance Unit Tests (ACC, Zero-Overlap, Exact Distributed Z-Score)", ["experiments.stage6_real_datasets", "--only-tests"]),
+    ("Stage 8b: Matrix-Free Clipped LinearOperator Equivalence (<1e-12) & Peak RAM Check", ["experiments.stage8b_tier2_fixes", "--only-tests"]),
 ]
 
 STAGES_SYNTHETIC = [
@@ -45,6 +49,12 @@ STAGES_SYNTHETIC = [
 
 STAGES_REAL = [
     ("Stage 6: Real-World Public Datasets (Wine, Breast Cancer, Digits, USPS)", ["experiments.stage6_real_datasets"]),
+]
+
+STAGES_REVIEW = [
+    ("Stage 7: Paired Ablations, Per-Seed AutoSwitch & Perturbation Diagnostics", ["experiments.stage7_review_rebuttal"]),
+    ("Stage 8: Whitening Isolation, Controlled Rank, Fixed-Bandwidth Reference & Bounds", ["experiments.stage8_reviewer_checks"]),
+    ("Stage 8b: Matrix-Free Clipped Solver, Tightened Prop 3 Bounds & USPS Nystrom Sweep", ["experiments.stage8b_tier2_fixes"]),
 ]
 
 STAGES_FIGURES = [
@@ -71,10 +81,11 @@ def main():
     )
     parser.add_argument(
         "--mode",
-        choices=["verify", "figures", "synthetic", "real", "all"],
+        choices=["verify", "figures", "synthetic", "real", "review", "all"],
         default="verify",
-        help="Execution mode: 'verify' (~15s unit/math checks), 'figures' (~5s from CSVs), "
-             "'synthetic' (Stages 5a-5e), 'real' (Stage 6), or 'all' (complete suite).",
+        help="Execution mode: 'verify' (~20s unit/math checks), 'figures' (~5s from CSVs), "
+             "'synthetic' (Stages 5a-5e), 'real' (Stage 6), 'review' (Stages 7, 8, 8b), "
+             "or 'all' (complete suite Stages 1-8b + Figures).",
     )
     args = parser.parse_args()
 
@@ -88,8 +99,10 @@ def main():
         plan = STAGES_SYNTHETIC
     elif args.mode == "real":
         plan = STAGES_REAL
+    elif args.mode == "review":
+        plan = STAGES_REVIEW
     elif args.mode == "all":
-        plan = STAGES_VERIFY + STAGES_SYNTHETIC + STAGES_REAL + STAGES_FIGURES
+        plan = STAGES_VERIFY + STAGES_SYNTHETIC + STAGES_REAL + STAGES_REVIEW + STAGES_FIGURES
 
     t_all = time.perf_counter()
     for title, mod_args in plan:
