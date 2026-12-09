@@ -687,12 +687,12 @@ def plot_fig_real_ablation_and_acc(s7_ablation_rows, s8_whiten_rows, s6_rows, ou
     x_d = np.arange(len(ds_order))
     bw = 0.152
 
-    # ---- (a) 同一对齐因子 F 下的五路配对消融 (5-Way Paired Ablation, r=k) ----
+    # ---- (a) 共享本地分解的五路配对消融 (5-Way Paired Ablation, r=k) ----
     ablation_series = [
         ("NoAlign + LLSA-B", "#8C979A", "s7", "NoAlign_LLSA_B_ARI"),
         ("Aligned $F$ + $k$-means", PALETTE["nys_r"], "s7", "Aligned_F_kmeans_ARI"),
         ("RowNorm($F$) + $k$-means", PALETTE["rownorm"], "s7", "Aligned_RowNormF_kmeans_ARI"),
-        ("Whitened RowNorm($F$) + $k$-means", PALETTE["whiten"], "s8", "Aligned_Whitened_RowNorm_kmeans"),
+        ("Whitened RowNorm(F) + $k$-means", PALETTE["whiten"], "s8", "Aligned_Whitened_RowNorm_kmeans"),
         ("Full LLSA (Variant B)", PALETTE["llsa_b"], "s7", "LLSA_B_full_ARI"),
     ]
 
@@ -709,7 +709,10 @@ def plot_fig_real_ablation_and_acc(s7_ablation_rows, s8_whiten_rows, s6_rows, ou
                 sub = [r for r in s8_whiten_rows if r["dataset"] == ds_title]
                 # 逐种子核对 Stage 8 与 Stage 7 的完整 B ARI 严格一致
                 s7_sub = [r for r in s7_ablation_rows if r["dataset"] == ds_title]
+                assert len(sub) == len(s7_sub) == 10
+                assert {int(r["seed"]) for r in sub} == set(range(10))
                 for r8, r7 in zip(sub, s7_sub):
+                    assert r8["seed"] == r7["seed"]
                     assert abs(float(r8["Full_LLSA_B"]) - float(r7["LLSA_B_full_ARI"])) < 1e-12
             vals = np.array([float(r[col_name]) for r in sub])
             m_v, s_v = float(vals.mean()), float(vals.std(ddof=1))
@@ -745,7 +748,7 @@ def plot_fig_real_ablation_and_acc(s7_ablation_rows, s8_whiten_rows, s6_rows, ou
         bbox=dict(boxstyle="round,pad=0.24", facecolor="#F8FAFC", edgecolor="#CBD5E1", lw=0.7),
         zorder=6,
     )
-    ax_a.set_title("(a) Same-Factor 5-Way Paired Ablation ($r=k$)", pad=8)
+    ax_a.set_title("(a) Same-Factor 5-Way Paired Ablation (r=k)", pad=8, fontsize=7.7)
     ax_a.set_xticks(x_d)
     ax_a.set_xticklabels([d[2] for d in ds_order], fontsize=8.0)
     ax_a.set_ylabel("Adjusted Rand Index (ARI)")
@@ -797,7 +800,7 @@ def plot_fig_real_ablation_and_acc(s7_ablation_rows, s8_whiten_rows, s6_rows, ou
                     ha="center", va="bottom", fontsize=7.0, fontweight="bold", color=PALETTE["llsa_b"],
                 )
 
-    ax_b.set_title("(b) Main-Protocol Accuracy Across Public Datasets", pad=8)
+    ax_b.set_title("(b) Main-Protocol Accuracy", pad=8, fontsize=7.7)
     ax_b.set_xticks(x_d)
     ax_b.set_xticklabels([d[2] for d in ds_order], fontsize=8.0)
     ax_b.set_ylabel("Clustering Accuracy (ACC)")
@@ -811,7 +814,7 @@ def plot_fig_real_ablation_and_acc(s7_ablation_rows, s8_whiten_rows, s6_rows, ou
 
 
 # ---------------------------------------------------------------------------
-# 论文图 6: Fig_usps_pareto — USPS 精度 vs. 主阶段上传标量数权衡图 (含同秩 Nyström a=20,50,100 折线)
+# 论文图 6: Fig_usps_pareto — USPS ARI vs. 主阶段上行及含初始化的双向通信量 (含同秩 Nyström a=20,50,100 折线)
 # ---------------------------------------------------------------------------
 def plot_fig_usps_pareto(s6_rows, s7_ablation_rows, nys_sweep_rows, out_dir: Path):
     usps_main = [
@@ -830,33 +833,38 @@ def plot_fig_usps_pareto(s6_rows, s7_ablation_rows, nys_sweep_rows, out_dir: Pat
     r_d80 = get_row("DML(c=80")
     s7_usps = [r for r in s7_ablation_rows if r["dataset"] == "USPS"]
 
-    cent_scalars = float(r_cent["main_upload_scalars"])
     nys_sorted = sorted(nys_sweep_rows, key=lambda r: int(r["a"]))
 
     fig, axes = plt.subplots(1, 2, figsize=(DOUBLE_COL_IN, 3.65))
-    fig.subplots_adjust(wspace=0.25, top=0.73)
+    fig.subplots_adjust(wspace=0.29, top=0.79)
 
-    panels = [
-        ("ARI", "(a) USPS: ARI vs. Core Uplink Volume", (0.435, 0.625)),
-        ("ACC", "(b) USPS: ACC vs. Core Uplink Volume", (0.555, 0.742)),
-    ]
+    # Table 11 counts 2m bandwidth statistics, anchor unicasts and both
+    # main-stage directions. Final labels and bandwidth replies are excluded.
+    m, a, d = (int(r_llsa[key]) for key in ("m", "a", "d"))
+    dml_rows = [r_d20, r_d50, r_d80]
+    titles = ["(a) ARI vs. Core Uplink Volume",
+              "(b) ARI vs. Total Two-Way Communication\n(incl. Init. Broadcast)"]
+    for total, (ax, title) in enumerate(zip(axes, titles)):
+        def volume(row, down=0, anchors=0):
+            count = int(row["main_upload_scalars"])
+            if total:
+                count += int(row["init_upload_scalars"]) + down + m * anchors * d
+            return count / 1000
 
-    for ax, (m_key, title, ylims) in zip(axes, panels):
         ax.grid(True, linestyle="--", zorder=0)
         ax.set_axisbelow(True)
 
-        # 1. 集中式上界水平参考线
-        ce_val = float(r_cent[f"{m_key}_mean"])
+        # 1. 集中式水平参考线
+        ce_val = float(r_cent["ARI_mean"])
         ax.axhline(
             ce_val, color=PALETTE["central"], linestyle="--", linewidth=1.35, zorder=2,
             label="Centralized (Ref.)",
         )
 
         # 2. DML 代表点预算曲线 (c = 20, 50, 80)
-        dml_rows = [r_d20, r_d50, r_d80]
-        dml_x = [float(r["main_upload_scalars"]) / 1e3 for r in dml_rows]
-        dml_y = [float(r[f"{m_key}_mean"]) for r in dml_rows]
-        dml_sd = [float(r[f"{m_key}_std"]) for r in dml_rows]
+        dml_x = [volume(r, down=m*c) for r, c in zip(dml_rows, (20, 50, 80))]
+        dml_y = [float(r["ARI_mean"]) for r in dml_rows]
+        dml_sd = [float(r["ARI_std"]) for r in dml_rows]
         ax.errorbar(
             dml_x, dml_y, yerr=dml_sd, fmt="-o", color=PALETTE["dml"],
             ecolor=PALETTE["dml"], elinewidth=1.0, capsize=2.6, markersize=5.4,
@@ -871,9 +879,10 @@ def plot_fig_usps_pareto(s6_rows, s7_ablation_rows, nys_sweep_rows, out_dir: Pat
             )
 
         # 3. Nyström 同秩投影地标数扫描折线 (r = 10, a = 20, 50, 100)
-        ns_x = [float(r["main_upload_scalars"]) / 1e3 for r in nys_sorted]
-        ns_y = [float(r[f"{m_key}_mean"]) for r in nys_sorted]
-        ns_sd = [float(r[f"{m_key}_std"]) for r in nys_sorted]
+        ns_x = [int(r["total_comm_with_mad" if total else "main_upload_scalars"]) / 1000
+                for r in nys_sorted]
+        ns_y = [float(r["ARI_mean"]) for r in nys_sorted]
+        ns_sd = [float(r["ARI_std"]) for r in nys_sorted]
         ns_a = [int(r["a"]) for r in nys_sorted]
         ax.errorbar(
             ns_x, ns_y, yerr=ns_sd, fmt="-s", color=PALETTE["nys_sweep"],
@@ -881,22 +890,19 @@ def plot_fig_usps_pareto(s6_rows, s7_ablation_rows, nys_sweep_rows, out_dir: Pat
             markeredgecolor="white", markeredgewidth=0.6, zorder=5,
             label="Nyström ($r=10,\\; a=20,50,100$)",
         )
-        ns_offsets = (
-            [(8, -3, "left"), (8, -2, "left"), (-8, 2, "right")]
-            if m_key == "ARI"
-            else [(8, -3, "left"), (8, -3, "left"), (-10, 6, "right")]
-        )
+        ns_offsets = ([(7, -4, "left"), (7, -4, "left"), (-14, 6, "right")] if total
+                      else [(7, -3, "left"), (8, -7, "left"), (15, 5, "left")])
         for av, xv, yv, (ox, oy, ha_n) in zip(ns_a, ns_x, ns_y, ns_offsets):
             ax.annotate(
-                f"$a={av}$ ({yv:.3f})", xy=(xv, yv), xytext=(ox, oy),
+                f"$a={av}$", xy=(xv, yv), xytext=(ox, oy),
                 textcoords="offset points", fontsize=6.5, color="#6C2C91",
                 fontweight="bold", ha=ha_n, va="center",
             )
 
         # 4. Nyström 全锚秩 (a = 20)
-        na_x = float(r_na["main_upload_scalars"]) / 1e3
-        na_y = float(r_na[f"{m_key}_mean"])
-        na_sd = float(r_na[f"{m_key}_std"])
+        na_x = volume(r_na, down=m*a*a, anchors=a)
+        na_y = float(r_na["ARI_mean"])
+        na_sd = float(r_na["ARI_std"])
         ax.errorbar(
             [na_x], [na_y], yerr=[na_sd], fmt="^", color=PALETTE["nys_a"],
             ecolor=PALETTE["nys_a"], elinewidth=1.0, capsize=2.8, markersize=6.4,
@@ -904,13 +910,13 @@ def plot_fig_usps_pareto(s6_rows, s7_ablation_rows, nys_sweep_rows, out_dir: Pat
             label="Nyström (full anchor $a=20$)",
         )
         ax.annotate(
-            f"Full $a=20$\n({na_y:.3f})", xy=(na_x, na_y), xytext=(-7, -4),
+            "Full $a=20$", xy=(na_x, na_y), xytext=(-5, -25) if total else (-6, -4),
             textcoords="offset points", fontsize=6.6, color="#006B4E", ha="right", va="top",
         )
 
         # 5. LLSA (Variant B, r = 10, a = 20) 帕累托最优星标（采用固定 v0=1 精确值）
-        lx = float(r_llsa["main_upload_scalars"]) / 1e3
-        s7_arr = np.array([float(r[f"LLSA_B_full_{m_key}"]) for r in s7_usps])
+        lx = volume(r_llsa, anchors=a)
+        s7_arr = np.array([float(r["LLSA_B_full_ARI"]) for r in s7_usps])
         ly = float(s7_arr.mean())
         lsd = float(s7_arr.std(ddof=1))
         ax.scatter([lx], [ly], s=155, color=PALETTE["llsa_b"], alpha=0.18, zorder=6)
@@ -920,29 +926,22 @@ def plot_fig_usps_pareto(s6_rows, s7_ablation_rows, nys_sweep_rows, out_dir: Pat
             markeredgecolor="white", markeredgewidth=0.7, zorder=7,
             label="LLSA (Variant B, $r=10, a=20$)",
         )
-        badge_y = ly + 0.015 if m_key == "ARI" else ly + 0.017
+        badge_y = ly + 0.015
         ax.text(
-            lx, badge_y, f"LLSA (3.95%, {ly:.3f})",
+            lx, badge_y, f"LLSA ({lx:.2f}k, {ly:.3f})",
             ha="center", va="bottom", fontsize=7.0, fontweight="bold", color="#005587",
             bbox=dict(boxstyle="round,pad=0.18", facecolor=PALETTE["gain_bg"],
                       edgecolor=PALETTE["gain_edge"], linewidth=0.7),
             zorder=8,
         )
 
-        ax.set_title(title, pad=22)
-        ax.set_xlabel("Core Uplink Scalars ($\\times 10^3$)")
-        ax.set_ylabel("Adjusted Rand Index (ARI)" if m_key == "ARI" else "Clustering Accuracy (ACC)")
-        ax.set_xlim(15, 202)
-        ax.set_ylim(*ylims)
-
-        sec_ax = ax.secondary_xaxis(
-            "top",
-            functions=(lambda x_k: 100.0 * (x_k * 1e3) / cent_scalars,
-                       lambda pct: (pct / 100.0) * cent_scalars / 1e3),
-        )
-        sec_ax.set_xlabel("Core Uplink vs. Centralized (%)", fontsize=7.2, labelpad=3)
-        sec_ax.tick_params(labelsize=6.9)
-        sec_ax.xaxis.set_major_formatter(mticker.FormatStrFormatter("%.1f%%"))
+        ax.set_title(title, pad=8, fontsize=8.2)
+        ax.set_xlabel(("Total two-way" if total else "Core uplink") + r" scalars ($\times 10^3$)")
+        if not total:
+            ax.set_ylabel("Adjusted Rand Index (ARI)")
+        ax.set_xlim(10, 243 if total else 202)
+        ax.set_ylim(0.435, 0.625)
+        ax.set_xticks(np.arange(25, 226 if total else 201, 25))
 
     handles, labels = axes[0].get_legend_handles_labels()
     fig.legend(

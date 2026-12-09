@@ -15,7 +15,7 @@ LLSA enables $m$ distributed nodes to collaboratively perform global normalized 
 
 1. **Basis Ambiguity Elimination (40/40 Paired Wins)**: Direct concatenation of unaligned local spectral embeddings fails catastrophically due to arbitrary orthogonal rotations and ARPACK/Lanczos eigenvector sign flips. Orthogonal Procrustes alignment achieves **40/40 (100%) per-seed wins** across all four real-world benchmarks (**Wine**, **Breast Cancer**, **Digits**, **USPS**) on ACC, ARI, and NMI—and even guarantees `0.00e+00` deterministic invariance under random ARPACK initial-vector sign flips on USPS.
 2. **Exact Dual $O(Nr^2)$ Scalability (`< 1e-12` Equivalence)**: Without materializing the $N \times N$ global affinity matrix $\hat{K} = \hat{\Phi}\hat{\Phi}^\top$, the dual solver (`server_sc_dual`, Version B) matches the explicit $O(N^2)$ solver (`server_sc_explicit`, Version A unclipped) to machine precision (`max eigenvalue diff = 4.44e-16`, `subspace diff = 1.68e-15`). At $N = 10,000, m = 10$, Version B reduces server peak memory by **$97\times$** (`24.73 MB` vs. `2,400.16 MB`) and accelerates parallel wall-clock execution by **$33.4\times$** (`69.8 ms` vs. `2,333.2 ms`).
-3. **Superior Accuracy–Communication Pareto Frontier**: On **USPS** ($N_0 = 9,298, d = 256, K = 10$), LLSA uploads only **3.95%** of centralized raw-feature scalars (`93,780` vs. `2,375,168`) while matching centralized spectral clustering within `0.001` ACC (`0.701` vs. `0.702`) and `0.003` ARI (`0.588` vs. `0.591`) at **$27.3\times$ faster** parallel runtime (`0.60 s` vs. `16.27 s`). Even when Distributed Landmark/Codeword (DML) budget is scaled up to $c = 80$ codewords/node (`102,400` scalars, exceeding LLSA) or same-rank Nyström ($r = 10$) is given $5\times$ more shared landmarks ($a = 100$, `+128,000` anchor-broadcast scalars), both (`DML: ACC = 0.691, ARI = 0.561`; `Nyström a=100: ACC = 0.690, ARI = 0.570`) remain below LLSA at $a = 20$.
+3. **Superior Accuracy–Communication Pareto Frontier**: On **USPS** ($N_0 = 9,298, d = 256, K = 10$), LLSA uploads only **3.95%** of centralized raw-feature scalars (`93,780` vs. `2,375,168`) while matching centralized spectral clustering within `0.002` ACC (`0.700` vs. `0.702`) and `0.003` ARI (`0.588` vs. `0.591`) at **$27.3\times$ faster** parallel runtime (`0.60 s` vs. `16.27 s`). Even when Distributed Landmark/Codeword (DML) budget is scaled up to $c = 80$ codewords/node (`102,400` scalars, exceeding LLSA) or same-rank Nyström ($r = 10$) is given $5\times$ more shared landmarks ($a = 100$, `+128,000` anchor-broadcast scalars), both (`DML: ACC = 0.691, ARI = 0.561`; `Nyström a=100: ACC = 0.690, ARI = 0.570`) remain below LLSA at $a = 20$.
 4. **Zero-Leakage Distributed Exact Z-Score Standardization**: For tabular datasets with heterogeneous feature scales (**Wine**, **Breast Cancer**), each node uploads only `2d + 1` sufficient statistics $(n_i, \sum x, \sum x^2)$, enabling the server to reconstruct exact global feature standardization (`max abs error = 5.06e-14 < 1e-12` vs. centralized `StandardScaler`) without leaking raw samples.
 5. **Built-in Spectral Health Diagnostics & Matrix-Free Clipped Recovery**: Two zero-overhead server monitors—Procrustes singular-value ratios ($\gamma_r/\gamma_1$, $\gamma_{r-1}/\gamma_1$) and Perron–Frobenius eigenvalue bound ($\lambda_{\max}(G) > 1.01 \lor d_{\min} \le 0$)—flag narrow-bandwidth negative side-lobe regimes and trigger chunked `LinearOperator` non-negative clipping (`solve_clipped_matrix_free`), matching explicit $N \times N$ clipping to `< 1e-12` while keeping peak memory strictly $\mathcal{O}(Nr + BN)$ (`> 48×` RAM reduction).
 
@@ -28,7 +28,7 @@ LLSA enables $m$ distributed nodes to collaboratively perform global normalized 
 </p>
 
 <p align="center">
-  <img src="results/paper_figures/Fig_usps_pareto.png" width="96%" alt="USPS Accuracy vs Communication Pareto Frontier"/>
+  <img src="results/paper_figures/Fig_usps_pareto.png" width="96%" alt="USPS ARI vs core uplink and total two-way communication"/>
 </p>
 
 <p align="center">
@@ -188,6 +188,12 @@ python reproduce.py --mode review
 python -m experiments.stage9_mnist_colab --smoke-test
 ```
 
+To export Table 13 from the archived timings, run `python -m experiments.export_table13` on a clean checkout. Rerunning Stage 7 replaces the timing source. The export records its SHA-256 and reports savings relative to Always_A.
+
+Figure 6(b) counts bandwidth statistics ($2m$), anchor unicasts ($mad$ where applicable), and main-stage uploads and downloads. It excludes bandwidth replies and final labels. The Nyström sweep holds out $a$ landmarks, so the private sample count varies with $a$.
+
+The [full MNIST run](results/stage9_mnist_colab/summary.md) used `python -m experiments.stage9_mnist_colab --seeds 0 1 2` in Colab. Centralized was excluded by design. Its OOM label is an estimate. The smoke test writes only to `smoke/`.
+
 ### 6. Full End-to-End Reproduction (All Stages 1–8b + Figures)
 
 ```bash
@@ -218,7 +224,7 @@ Public anchors ($a = 2K$) are held out independently prior to node partitioning 
 | | Nyström (Rank $r=10$) | 0.713 ± 0.045 | 0.561 ± 0.045 | 0.651 ± 0.033 | 17,770 | 15.62% | 70.9 |
 | | DML ($c=20$/node, 100 pts) | 0.748 ± 0.040 | **0.647 ± 0.027** | **0.738 ± 0.011** | 6,400 | 5.63% | 28.7 |
 | **USPS** ($9278, 256, 10$) | Centralized SC (Upper Bound) | 0.702 ± 0.000 | 0.591 ± 0.001 | 0.657 ± 0.000 | 2,375,168 | 100.00% | 16269.0 |
-| | **LLSA (Proposed, Ver. B, $r=10$)** | **0.701 ± 0.003** | **0.588 ± 0.003** | 0.654 ± 0.004 | **93,780** | **3.95%** | 595.7 |
+| | **LLSA (Proposed, Ver. B, $r=10$)** | **0.700 ± 0.003** | **0.588 ± 0.003** | 0.654 ± 0.004 | **93,780** | **3.95%** | 595.7 |
 | | LLSA (Unaligned Ablation) | 0.618 ± 0.034 | 0.455 ± 0.049 | 0.530 ± 0.043 | 93,780 | 3.95% | 901.5 |
 | | Nyström (Rank $r=10, a=20$) | 0.618 ± 0.040 | 0.479 ± 0.024 | 0.560 ± 0.009 | 92,780 | 3.91% | 342.0 |
 | | Nyström (Rank $r=10, a=50$) | 0.666 ± 0.041 | 0.536 ± 0.027 | 0.610 ± 0.023 | 92,480 | 3.89% | 254.5 |
@@ -237,16 +243,17 @@ Every numerical entry and vector figure in the manuscript is deterministically t
 | Manuscript Item | Description | Authoritative CSV / Artifact Path(s) | Generating Module |
 | :--- | :--- | :--- | :--- |
 | **Table 3** | Synthetic 3-cluster alignment ablation & missing-cluster robustness | `results/stage5a_summary.csv` | `experiments.stage5a_benchmark` |
-| **Table 4** | Proposition 3–4 deterministic perturbation chain & tightened cross-block $\tau_{i,XA}$ bounds | `results/stage8b_tier2/prop3_tight_bounds.csv`, `results/stage8_reviewer/bounds.csv`, `results/stage8_reviewer/bound_nodes.csv` | `experiments.stage8b_tier2_fixes`, `experiments.stage8_reviewer_checks` |
+| **Table 4** | Measured and propagated bounds (`xi`, `xi_prop`, measured degree error retained) and tightened cross-block $\tau_{i,XA}$ bounds | `results/stage8b_tier2/prop3_tight_bounds.csv`, `results/stage8b_tier2/summary.md`, `results/stage8_reviewer/bounds.csv`, `results/stage8_reviewer/bound_nodes.csv` | `experiments.stage8b_tier2_fixes`, `experiments.stage8_reviewer_checks` |
 | **Table 5 & Fig. 2** | Hard manifolds (Overlapping Gaussians, Moons, Circles), matrix-free clipping equivalence & narrow-kernel cliff | `results/stage5b_summary.csv`, `results/stage5b_boundary_diag.csv`, `results/stage8b_tier2/matrix_free_clipped_verification.csv`, `results/paper_figures/Fig_hard_geometry_and_cliff.pdf` | `experiments.stage5b_hard_scenarios`, `experiments.stage8b_tier2_fixes`, `experiments.generate_paper_figures` |
 | **Table 6 & Fig. 3** | Multi-node scaling ($m=2,5,10$) & 10,000-sample parallel runtime / peak memory | `results/stage5c_summary.csv`, `results/stage5d_summary.csv`, `results/paper_figures/Fig_scaling_nodes_samples.pdf` | `experiments.stage5c_multinode`, `experiments.stage5d_largescale`, `experiments.generate_paper_figures` |
 | **Table 7 & Fig. 4** | Local truncation rank $r \in \{3..8\}$ sensitivity & high-dimensional ($d=50, 100$) denoising | `results/stage5e_sub2_rank.csv`, `results/stage5e_sub4_highdim.csv`, `results/paper_figures/Fig_rank_and_highdim.pdf` | `experiments.stage5e_sensitivity_and_highdim`, `experiments.generate_paper_figures` |
 | **Table 8 & Fig. 5b** | Main public dataset comparison (Wine, Breast Cancer, Digits, USPS; fixed `eigsh` $v_0=\mathbf{1}$) | `results/stage6_real_datasets_refined.csv`, `results/stage7_rebuttal/stage7_same_factor_main_40seeds.csv`, `results/paper_figures/Fig_real_ablation_and_acc.pdf` | `experiments.stage6_real_datasets`, `experiments.stage7_review_rebuttal` |
 | **Table 9a/b & Fig. 5a** | Same-factor 5-way paired ablation (isolating ordinary whitening vs. degree weighting) & fixed-anchor $r=k+2$ control | `results/stage7_rebuttal/stage7_same_factor_main_40seeds.csv`, `results/stage8_reviewer/whitening.csv`, `results/stage8_reviewer/controlled_rank.csv`, `results/paper_figures/Fig_real_ablation_and_acc.pdf` | `experiments.stage7_review_rebuttal`, `experiments.stage8_reviewer_checks`, `experiments.generate_paper_figures` |
-| **Table 10, 11 & Fig. 6** | Directional communication accounting & USPS Pareto frontier (DML $c \in \{20,50,80\}$ + Nyström $r=10, a \in \{20,50,100\}$) | `results/stage6_real_datasets_refined.csv`, `results/stage8b_tier2/usps_nystrom_sweep.csv`, `results/stage7_rebuttal/summary.md`, `results/paper_figures/Fig_usps_pareto.pdf` | `experiments.stage8b_tier2_fixes`, `experiments.stage7_review_rebuttal`, `experiments.generate_paper_figures` |
+| **Table 10, 11 & Fig. 6** | USPS ARI vs. (a) core uplink and (b) two-way traffic including initialization (DML $c \in \{20,50,80\}$ + Nyström $r=10, a \in \{20,50,100\}$) | `results/stage6_real_datasets_refined.csv`, `results/stage8b_tier2/usps_nystrom_sweep.csv`, `results/stage7_rebuttal/summary.md`, `results/paper_figures/Fig_usps_pareto.pdf` | `experiments.stage8b_tier2_fixes`, `experiments.stage7_review_rebuttal`, `experiments.generate_paper_figures` |
 | **Table 12** | Breast Cancer feature-shift fixed-bandwidth control & reference-node rotation diagnostics | `results/stage8_reviewer/fixed_bandwidth.csv`, `results/stage8_reviewer/reference_nodes.csv`, `results/stage8_reviewer/best_reference.csv` | `experiments.stage8_reviewer_checks` |
-| **Table 13** | Dual-stress (`feature_shift, s=0.5`) per-seed `AutoSwitch` & alarmed/unalarmed paired subset evaluation | `results/stage7_rebuttal/stage7_autoswitch_per_seed.csv`, `results/stage7_rebuttal/stage7_single_stress_summary.csv` | `experiments.stage7_review_rebuttal` |
-| **MNIST Scalability** | 70,000-sample MNIST Colab benchmark script & verified 2,000-sample local smoke output | `results/stage9_mnist_colab/smoke/per_seed.csv`, `results/stage9_mnist_colab/smoke/summary.md` | `experiments.stage9_mnist_colab` |
+| **Table 13** | Dual-stress (`feature_shift, s=0.5`) per-seed `AutoSwitch` & alarmed/unalarmed paired subset evaluation | `results/stage7_rebuttal/stage7_autoswitch_per_seed.csv`, [timings CSV](results/stage7_rebuttal/table13_timings.csv), [timings table](results/stage7_rebuttal/table13_timings.md) | `experiments.export_table13` |
+| **MNIST Scalability** | Full Colab run (70,000 samples, 69,980 private, 20 nodes, seeds 0–2) | [per-seed data](results/stage9_mnist_colab/per_seed.csv), [summary](results/stage9_mnist_colab/summary.md) | `experiments.stage9_mnist_colab` |
+| **MNIST smoke test** | Separate 2,000-sample pipeline check | `results/stage9_mnist_colab/smoke/per_seed.csv`, `results/stage9_mnist_colab/smoke/summary.md` | `experiments.stage9_mnist_colab` |
 
 ---
 

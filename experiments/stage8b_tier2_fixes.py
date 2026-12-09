@@ -275,6 +275,33 @@ def run_task1_matrix_free_verification(fast_only: bool = False):
 # ---------------------------------------------------------------------------
 # Task 2: Tightened Proposition 3 Kernel Error Bound (tau_{i,XA} vs tau_i)
 # ---------------------------------------------------------------------------
+def add_propagated_bounds(rows):
+    """Reuse the measured degree term in xi, replacing only delta by Eq. (25)."""
+    for row in rows:
+        xi, bound, delta, d0, gap = (float(row[k]) for k in
+                                     ("xi", "bound25_tight", "delta", "d0", "gap"))
+        row["xi_prop"] = xi + (bound - delta) / d0
+        row["certified_xi_prop_lt_g2"] = int(row["xi_prop"] < gap / 2)
+
+
+def propagated_summary(rows):
+    lines = [
+        "### 表 4 补充 · 式 (25) 代入命题 4", "",
+        r"保留实测度误差 $u$，用 $B_{25}$ 替换实测核误差 $\delta$。"
+        r"按 $\xi_{\mathrm{prop}}=\xi+(B_{25}-\delta)/d_0$ 逐种子计算，"
+        r"等价于 $B_{25}/d_0+\Vert W\Vert_2 u/d_0^2$。未通过充分条件不代表实际谱恢复失败。", "",
+        "| 场景 | 种子数 | xi_prop 均值 | xi_prop 中位数 | xi_prop < g/2 |",
+        "|---|---:|---:|---:|---:|",
+    ]
+    for case in dict.fromkeys(r["case"] for r in rows):
+        sub = [r for r in rows if r["case"] == case]
+        values = [float(r["xi_prop"]) for r in sub]
+        passed = sum(int(r["certified_xi_prop_lt_g2"]) for r in sub)
+        lines.append(f"| {case} | {len(sub)} | {np.mean(values):.3f} | "
+                     f"{np.median(values):.3f} | {passed}/{len(sub)} |")
+    return lines
+
+
 def run_task2_tight_prop3_bounds():
     print("\n" + "=" * 96)
     print("[Task 2] Recomputing Proposition 3 kernel bounds with cross-block residual tau_{i,XA}...")
@@ -407,6 +434,7 @@ def run_task2_tight_prop3_bounds():
             f"-> tight bound: {bt_m:7.2f} / {bt_md:6.2f} | actual delta: {de_m:6.3f} / {de_md:6.3f}"
         )
 
+    add_propagated_bounds(bound_rows)
     return bound_rows
 
 
@@ -610,9 +638,11 @@ def build_summary_markdown(task1_rows, prop3_rows, nys_summary_rows) -> str:
 
     lines.extend([
         "",
+        *propagated_summary(prop3_rows),
+        "",
         "## 3. USPS 同秩 Nyström（$r=10$）共享地标数 $a \\in \\{20, 50, 100\\}$ 扫描对照",
         "",
-        "严格遵循零重叠留出协议（$N_{\\text{priv}} = N_0 - a$，`m=5, s=1.0`，种子 `0..9`）。作为参照，同工况下 `LLSA (Variant B, r=10, a=20)` 为 `ACC = 0.701 ± 0.003`、`ARI = 0.588 ± 0.003`、`NMI = 0.654 ± 0.004`，主阶段上行 `93,780`（无主阶段下行，初始化锚点广播 `mad = 25,600`）。",
+        "严格遵循零重叠留出协议（$N_{\\text{priv}} = N_0 - a$，`m=5, s=1.0`，种子 `0..9`）。作为参照，同工况下 `LLSA (Variant B, r=10, a=20)` 为 `ACC = 0.700 ± 0.003`、`ARI = 0.588 ± 0.003`、`NMI = 0.654 ± 0.004`，主阶段上行 `93,780`（无主阶段下行，初始化锚点广播 `mad = 25,600`）。",
         "",
         "| 方法与地标数 $a$ | 评估样本数 $N$ | ACC (均值±SD) | ARI (均值±SD) | NMI (均值±SD) | 主阶段上行 | 主阶段下行 | 初始化锚点下发 $mad$ | 含 $mad$ 总通信量 | 模拟并行耗时 (ms) |",
         "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
