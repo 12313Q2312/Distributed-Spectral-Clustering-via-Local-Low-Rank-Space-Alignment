@@ -72,6 +72,8 @@ LLSA enables $m$ distributed nodes to collaboratively perform global normalized 
 │   ├── stage8_reviewer_checks.py              # Stage 8: Ordinary whitening isolation, fixed-anchor rank control, fixed-sigma ref checks & bounds
 │   ├── stage8b_tier2_fixes.py                 # Stage 8b: Matrix-free clipped LinearOperator verification, tightened Prop 3 bounds & USPS Nyström sweep
 │   ├── stage9_mnist_colab.py                  # Stage 9: Full 70,000-sample MNIST scalability benchmark (--smoke-test supported locally)
+│   ├── export_table13.py                      # Export Table 13 per-seed AutoSwitch timings from archived Stage 7 CSV
+│   ├── export_english_sync_tables.py          # Zero-hardcoding exporter for unified English manuscript Tables 3–14
 │   └── generate_paper_figures.py              # Zero-hardcoding figure generator (.pdf + 300 DPI .png) & final numerical ledger builder
 ├── results/                                   # Persisted CSV logs, Markdown benchmark reports & camera-ready figures
 │   ├── stage5a_*.csv / .md                    # Stage 5a raw & aggregated results
@@ -84,12 +86,14 @@ LLSA enables $m$ distributed nodes to collaboratively perform global normalized 
 │   ├── stage8_reviewer/                       # Stage 8 whitening, controlled-rank, reference-node & Prop 3–4 bound CSVs
 │   ├── stage8b_tier2/                         # Stage 8b matrix-free RAM profile, tightened cross-block bounds & USPS Nyström sweep CSVs
 │   ├── stage9_mnist_colab/                    # Stage 9 MNIST scalability smoke / Colab outputs
+│   ├── paper_tables_english_sync.md           # Unified English manuscript Tables 3–14 synchronized from archived CSVs
 │   └── paper_figures/                         # Publication-grade figures & authoritative numerical ledger
 │       ├── Fig_hard_geometry_and_cliff.pdf / .png
 │       ├── Fig_scaling_nodes_samples.pdf / .png
 │       ├── Fig_rank_and_highdim.pdf / .png
 │       ├── Fig_real_ablation_and_acc.pdf / .png
 │       ├── Fig_usps_pareto.pdf / .png
+│       ├── Fig_real_stress_and_alarm.pdf / .png
 │       ├── Fig_ablation_real.pdf / .png
 │       ├── Fig_sensitivity_and_boundaries.pdf / .png
 │       ├── stage6_paired_ablation_40seeds.csv
@@ -149,8 +153,9 @@ Reads strictly from `results/*.csv` (zero hardcoded numbers) and exports vector 
 
 ```bash
 python reproduce.py --mode figures
-# Equivalent direct module call:
+# Equivalent direct module calls:
 # python -u -m experiments.generate_paper_figures
+# python -u -m experiments.export_english_sync_tables
 ```
 
 ### 3. Reproduce Synthetic Benchmarks (Stages 5a–5e)
@@ -251,8 +256,8 @@ Every numerical entry and vector figure in the manuscript is deterministically t
 | **Table 9a/b & Fig. 5a** | Same-factor 5-way paired ablation (isolating ordinary whitening vs. degree weighting) & fixed-anchor $r=k+2$ control | `results/stage7_rebuttal/stage7_same_factor_main_40seeds.csv`, `results/stage8_reviewer/whitening.csv`, `results/stage8_reviewer/controlled_rank.csv`, `results/paper_figures/Fig_real_ablation_and_acc.pdf` | `experiments.stage7_review_rebuttal`, `experiments.stage8_reviewer_checks`, `experiments.generate_paper_figures` |
 | **Table 10, 11 & Fig. 6** | USPS ARI vs. (a) core uplink and (b) two-way traffic including initialization (DML $c \in \{20,50,80\}$ + Nyström $r=10, a \in \{20,50,100\}$) | `results/stage6_real_datasets_refined.csv`, `results/stage8b_tier2/usps_nystrom_sweep.csv`, `results/stage7_rebuttal/summary.md`, `results/paper_figures/Fig_usps_pareto.pdf` | `experiments.stage8b_tier2_fixes`, `experiments.stage7_review_rebuttal`, `experiments.generate_paper_figures` |
 | **Table 12** | Breast Cancer feature-shift fixed-bandwidth control & reference-node rotation diagnostics | `results/stage8_reviewer/fixed_bandwidth.csv`, `results/stage8_reviewer/reference_nodes.csv`, `results/stage8_reviewer/best_reference.csv` | `experiments.stage8_reviewer_checks` |
-| **Table 13** | Dual-stress (`feature_shift, s=0.5`) per-seed `AutoSwitch` & alarmed/unalarmed paired subset evaluation | `results/stage7_rebuttal/stage7_autoswitch_per_seed.csv`, [timings CSV](results/stage7_rebuttal/table13_timings.csv), [timings table](results/stage7_rebuttal/table13_timings.md) | `experiments.export_table13` |
-| **MNIST Scalability** | Full Colab run (70,000 samples, 69,980 private, 20 nodes, seeds 0–2) | [per-seed data](results/stage9_mnist_colab/per_seed.csv), [summary](results/stage9_mnist_colab/summary.md) | `experiments.stage9_mnist_colab` |
+| **Table 13 & Fig. 7** | Dual-stress (`feature_shift, s=0.5`) per-seed `AutoSwitch` & alarmed/unalarmed paired subset evaluation | `results/stage7_rebuttal/stage7_autoswitch_per_seed.csv`, [timings CSV](results/stage7_rebuttal/table13_timings.csv), [timings table](results/stage7_rebuttal/table13_timings.md), `results/paper_figures/Fig_real_stress_and_alarm.pdf` | `experiments.export_table13`, `experiments.generate_paper_figures` |
+| **Table 14 (MNIST Scalability)** | Full Colab run (70,000 samples, 69,980 private, 20 nodes, seeds 0–2) | [per-seed data](results/stage9_mnist_colab/per_seed.csv), [summary](results/stage9_mnist_colab/summary.md) | `experiments.stage9_mnist_colab` |
 | **MNIST smoke test** | Separate 2,000-sample pipeline check | `results/stage9_mnist_colab/smoke/per_seed.csv`, `results/stage9_mnist_colab/smoke/summary.md` | `experiments.stage9_mnist_colab` |
 
 ---

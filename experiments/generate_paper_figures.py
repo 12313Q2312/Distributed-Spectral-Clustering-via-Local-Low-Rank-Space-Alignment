@@ -8,7 +8,8 @@
      - Fig_scaling_nodes_samples.pdf / .png      (图 3: 多节点扩展与万级样本耗时/峰值内存)
      - Fig_rank_and_highdim.pdf / .png           (图 4: 局部截断秩敏感性 + 高维谱去噪与通信占比)
      - Fig_real_ablation_and_acc.pdf / .png      (图 5: 同因子五路配对消融 5-Way Paired Ablation + 四公开集主实验 ACC)
-     - Fig_usps_pareto.pdf / .png                (图 6: USPS 精度 vs 上传标量帕累托图，含同秩 Nyström a=20,50,100 折线)
+     - Fig_usps_pareto.pdf / .png                (图 6: USPS ARI vs 主阶段上行及含初始化双向通信量帕累托图)
+     - Fig_real_stress_and_alarm.pdf / .png      (图 7: Breast Cancer 单压力对比 + 双重压力 AutoSwitch 耗时与加速比对比)
      - Fig_ablation_real.pdf / .png              (4 个真实数据集 Procrustes 对齐 vs 无对齐配对哑铃图)
      - Fig_sensitivity_and_boundaries.pdf / .png (锚点数敏感性 a=3~40 + 四工况适用边界热力图)
      - stage6_paired_ablation_40seeds.csv        (4 数据集 × 10 种子 = 40 组逐种子配对消融明细核验)
@@ -692,14 +693,14 @@ def plot_fig_real_ablation_and_acc(s7_ablation_rows, s8_whiten_rows, s6_rows, ou
         ("NoAlign + LLSA-B", "#8C979A", "s7", "NoAlign_LLSA_B_ARI"),
         ("Aligned $F$ + $k$-means", PALETTE["nys_r"], "s7", "Aligned_F_kmeans_ARI"),
         ("RowNorm($F$) + $k$-means", PALETTE["rownorm"], "s7", "Aligned_RowNormF_kmeans_ARI"),
-        ("Whitened RowNorm(F) + $k$-means", PALETTE["whiten"], "s8", "Aligned_Whitened_RowNorm_kmeans"),
+        ("Plain Whitening + $k$-means", PALETTE["whiten"], "s8", "Aligned_Whitened_RowNorm_kmeans"),
         ("Full LLSA (Variant B)", PALETTE["llsa_b"], "s7", "LLSA_B_full_ARI"),
     ]
 
     ax_a.grid(True, axis="y", linestyle="--", zorder=0)
     ax_a.set_axisbelow(True)
 
-    aligned_f_means, full_b_means, group_tops = [], [], np.zeros(len(ds_order))
+    noalign_means, aligned_f_means, full_b_means, group_tops = [], [], [], np.zeros(len(ds_order))
     for j, (lbl, col, src_tag, col_name) in enumerate(ablation_series):
         means, stds = [], []
         for idx_d, (_, ds_title, _) in enumerate(ds_order):
@@ -719,7 +720,9 @@ def plot_fig_real_ablation_and_acc(s7_ablation_rows, s8_whiten_rows, s6_rows, ou
             means.append(m_v)
             stds.append(s_v)
             group_tops[idx_d] = max(group_tops[idx_d], m_v + s_v)
-        if j == 1:
+        if j == 0:
+            noalign_means = means
+        elif j == 1:
             aligned_f_means = means
         elif j == 4:
             full_b_means = means
@@ -741,14 +744,16 @@ def plot_fig_real_ablation_and_acc(s7_ablation_rows, s8_whiten_rows, s6_rows, ou
             fontsize=7.1, fontweight="bold", color=sign_col,
         )
 
+    mean_gain_noalign = float(np.mean([f - u for f, u in zip(full_b_means, noalign_means)]))
+    mean_gain_alignf = float(np.mean([f - u for f, u in zip(full_b_means, aligned_f_means)]))
     ax_a.text(
         0.98, 0.96,
-        "Paired wins (LLSA-B):\n40/40 vs. NoAlign\n29/40 vs. Aligned $F$",
-        transform=ax_a.transAxes, ha="right", va="top", fontsize=6.7,
+        f"Paired wins (LLSA-B):\n40/40 vs. NoAlign ({mean_gain_noalign:+.3f})\n29/40 vs. Aligned $F$ ({mean_gain_alignf:+.3f})",
+        transform=ax_a.transAxes, ha="right", va="top", fontsize=6.5,
         bbox=dict(boxstyle="round,pad=0.24", facecolor="#F8FAFC", edgecolor="#CBD5E1", lw=0.7),
         zorder=6,
     )
-    ax_a.set_title("(a) Same-Factor 5-Way Paired Ablation (r=k)", pad=8, fontsize=7.7)
+    ax_a.set_title("(a) Same-Factor 5-Way Paired Ablation ($r=k$)", pad=8, fontsize=8.4)
     ax_a.set_xticks(x_d)
     ax_a.set_xticklabels([d[2] for d in ds_order], fontsize=8.0)
     ax_a.set_ylabel("Adjusted Rand Index (ARI)")
@@ -800,7 +805,7 @@ def plot_fig_real_ablation_and_acc(s7_ablation_rows, s8_whiten_rows, s6_rows, ou
                     ha="center", va="bottom", fontsize=7.0, fontweight="bold", color=PALETTE["llsa_b"],
                 )
 
-    ax_b.set_title("(b) Main-Protocol Accuracy", pad=8, fontsize=7.7)
+    ax_b.set_title("(b) Main-Protocol Accuracy Across Public Datasets", pad=8, fontsize=8.4)
     ax_b.set_xticks(x_d)
     ax_b.set_xticklabels([d[2] for d in ds_order], fontsize=8.0)
     ax_b.set_ylabel("Clustering Accuracy (ACC)")
@@ -835,15 +840,19 @@ def plot_fig_usps_pareto(s6_rows, s7_ablation_rows, nys_sweep_rows, out_dir: Pat
 
     nys_sorted = sorted(nys_sweep_rows, key=lambda r: int(r["a"]))
 
-    fig, axes = plt.subplots(1, 2, figsize=(DOUBLE_COL_IN, 3.65))
-    fig.subplots_adjust(wspace=0.29, top=0.79)
+    fig, axes = plt.subplots(1, 2, figsize=(DOUBLE_COL_IN, 4.10), sharey=True)
+    fig.subplots_adjust(wspace=0.16, top=0.75)
 
     # Table 11 counts 2m bandwidth statistics, anchor unicasts and both
     # main-stage directions. Final labels and bandwidth replies are excluded.
     m, a, d = (int(r_llsa[key]) for key in ("m", "a", "d"))
     dml_rows = [r_d20, r_d50, r_d80]
-    titles = ["(a) ARI vs. Core Uplink Volume",
-              "(b) ARI vs. Total Two-Way Communication\n(incl. Init. Broadcast)"]
+    titles = [
+        "(a) USPS: ARI vs. Core Uplink Volume",
+        "(b) USPS: ARI vs. Total Two-Way Volume\n(incl. Init. Broadcast)",
+    ]
+    usps_acc_llsa = float(np.mean([float(r["LLSA_B_full_ACC"]) for r in s7_usps]))
+    assert abs(usps_acc_llsa - 0.700453) < 1e-4, f"Unexpected USPS ACC: {usps_acc_llsa}"
     for total, (ax, title) in enumerate(zip(axes, titles)):
         def volume(row, down=0, anchors=0):
             count = int(row["main_upload_scalars"])
@@ -868,14 +877,14 @@ def plot_fig_usps_pareto(s6_rows, s7_ablation_rows, nys_sweep_rows, out_dir: Pat
         ax.errorbar(
             dml_x, dml_y, yerr=dml_sd, fmt="-o", color=PALETTE["dml"],
             ecolor=PALETTE["dml"], elinewidth=1.0, capsize=2.6, markersize=5.4,
-            markeredgecolor="white", markeredgewidth=0.6, zorder=4,
+            markeredgecolor=PALETTE["dml"], markeredgewidth=0.6, zorder=4,
             label="DML ($c = 20, 50, 80$)",
         )
         dml_offsets = [(5, -12, "left"), (5, -12, "left"), (6, -11, "left")]
         for lbl_c, xv, yv, (ox, oy, ha_d) in zip(["c=20", "c=50", "c=80"], dml_x, dml_y, dml_offsets):
             ax.annotate(
                 lbl_c, xy=(xv, yv), xytext=(ox, oy),
-                textcoords="offset points", fontsize=6.9, color="#9E4100", fontweight="bold", ha=ha_d,
+                textcoords="offset points", fontsize=7.0, color="#9E4100", fontweight="bold", ha=ha_d,
             )
 
         # 3. Nyström 同秩投影地标数扫描折线 (r = 10, a = 20, 50, 100)
@@ -887,79 +896,253 @@ def plot_fig_usps_pareto(s6_rows, s7_ablation_rows, nys_sweep_rows, out_dir: Pat
         ax.errorbar(
             ns_x, ns_y, yerr=ns_sd, fmt="-s", color=PALETTE["nys_sweep"],
             ecolor=PALETTE["nys_sweep"], elinewidth=1.0, capsize=2.5, markersize=5.3,
-            markeredgecolor="white", markeredgewidth=0.6, zorder=5,
+            markeredgecolor=PALETTE["nys_sweep"], markeredgewidth=0.6, zorder=5,
             label="Nyström ($r=10,\\; a=20,50,100$)",
         )
-        ns_offsets = ([(7, -4, "left"), (7, -4, "left"), (-14, 6, "right")] if total
-                      else [(7, -3, "left"), (8, -7, "left"), (15, 5, "left")])
+        ns_offsets = ([(7, -4, "left"), (7, -4, "left"), (-10, 6, "right")] if total
+                      else [(8, -3, "left"), (8, -6, "left"), (14, 5, "left")])
         for av, xv, yv, (ox, oy, ha_n) in zip(ns_a, ns_x, ns_y, ns_offsets):
             ax.annotate(
                 f"$a={av}$", xy=(xv, yv), xytext=(ox, oy),
-                textcoords="offset points", fontsize=6.5, color="#6C2C91",
+                textcoords="offset points", fontsize=6.8, color="#6C2C91",
                 fontweight="bold", ha=ha_n, va="center",
             )
 
-        # 4. Nyström 全锚秩 (a = 20)
+        # 4. Nyström 全锚秩 (a = 20) — MarkerEdgeColor 与自身主色一致（去掉过粗白边）
         na_x = volume(r_na, down=m*a*a, anchors=a)
         na_y = float(r_na["ARI_mean"])
         na_sd = float(r_na["ARI_std"])
         ax.errorbar(
             [na_x], [na_y], yerr=[na_sd], fmt="^", color=PALETTE["nys_a"],
-            ecolor=PALETTE["nys_a"], elinewidth=1.0, capsize=2.8, markersize=6.4,
-            markeredgecolor="white", markeredgewidth=0.6, zorder=4,
+            ecolor=PALETTE["nys_a"], elinewidth=1.0, capsize=2.8, markersize=6.6,
+            markeredgecolor=PALETTE["nys_a"], markeredgewidth=0.8, zorder=4,
             label="Nyström (full anchor $a=20$)",
         )
         ax.annotate(
-            "Full $a=20$", xy=(na_x, na_y), xytext=(-5, -25) if total else (-6, -4),
-            textcoords="offset points", fontsize=6.6, color="#006B4E", ha="right", va="top",
+            "Full $a=20$", xy=(na_x, na_y), xytext=(-5, -24) if total else (-6, -4),
+            textcoords="offset points", fontsize=6.8, color="#006B4E", ha="right", va="top",
         )
 
-        # 5. LLSA (Variant B, r = 10, a = 20) 帕累托最优星标（采用固定 v0=1 精确值）
+        # 5. LLSA (Variant B, r = 10, a = 20) — MarkerEdgeColor 与自身主色一致（去掉过粗白边）
         lx = volume(r_llsa, anchors=a)
         s7_arr = np.array([float(r["LLSA_B_full_ARI"]) for r in s7_usps])
         ly = float(s7_arr.mean())
         lsd = float(s7_arr.std(ddof=1))
-        ax.scatter([lx], [ly], s=155, color=PALETTE["llsa_b"], alpha=0.18, zorder=6)
+        ax.scatter([lx], [ly], s=140, color=PALETTE["llsa_b"], alpha=0.14, zorder=6)
         ax.errorbar(
             [lx], [ly], yerr=[lsd], fmt="*", color=PALETTE["llsa_b"],
             ecolor=PALETTE["llsa_b"], elinewidth=1.3, capsize=3.0, markersize=10.5,
-            markeredgecolor="white", markeredgewidth=0.7, zorder=7,
+            markeredgecolor=PALETTE["llsa_b"], markeredgewidth=0.8, zorder=7,
             label="LLSA (Variant B, $r=10, a=20$)",
         )
         badge_y = ly + 0.015
+        badge_txt = (
+            f"LLSA ({lx:.2f}k, ARI {ly:.3f})"
+            if total
+            else f"LLSA ({lx:.2f}k, ARI {ly:.3f}, ACC {usps_acc_llsa:.3f})"
+        )
         ax.text(
-            lx, badge_y, f"LLSA ({lx:.2f}k, {ly:.3f})",
-            ha="center", va="bottom", fontsize=7.0, fontweight="bold", color="#005587",
+            lx, badge_y, badge_txt,
+            ha="center", va="bottom", fontsize=6.7, fontweight="bold", color="#005587",
             bbox=dict(boxstyle="round,pad=0.18", facecolor=PALETTE["gain_bg"],
                       edgecolor=PALETTE["gain_edge"], linewidth=0.7),
             zorder=8,
         )
 
-        ax.set_title(title, pad=8, fontsize=8.2)
-        ax.set_xlabel(("Total two-way" if total else "Core uplink") + r" scalars ($\times 10^3$)")
+        ax.set_title(title, pad=10, fontsize=8.6)
+        ax.set_xlabel(("Total Two-Way" if total else "Core Uplink") + r" Scalars ($\times 10^3$)")
         if not total:
             ax.set_ylabel("Adjusted Rand Index (ARI)")
         ax.set_xlim(10, 243 if total else 202)
-        ax.set_ylim(0.435, 0.625)
+        ax.set_ylim(0.435, 0.630)
         ax.set_xticks(np.arange(25, 226 if total else 201, 25))
 
     handles, labels = axes[0].get_legend_handles_labels()
     fig.legend(
-        handles=handles, labels=labels, loc="upper center", bbox_to_anchor=(0.50, 1.07),
-        ncol=3, fontsize=7.0, frameon=True, edgecolor="#CCCCCC", fancybox=False,
+        handles=handles, labels=labels, loc="upper center", bbox_to_anchor=(0.50, 1.02),
+        ncol=3, fontsize=7.2, frameon=True, edgecolor="#CCCCCC", fancybox=False,
     )
 
     return save_pub_fig(fig, out_dir, "Fig_usps_pareto")
 
 
 # ---------------------------------------------------------------------------
-# 图 3: Fig_scaling_nodes_samples — 左列阶段 5c 多节点扩展；右列阶段 5d 万级样本扩展
+# 论文图 7: Fig_real_stress_and_alarm — Breast Cancer 单压力对比 (a) + AutoSwitch 耗时与加速比 (b)
+# ---------------------------------------------------------------------------
+def plot_fig_real_stress_and_alarm(s7_single_rows, s7_autoswitch_rows, out_dir: Path):
+    fig, (ax_a, ax_b) = plt.subplots(
+        1, 2, figsize=(DOUBLE_COL_IN, 3.65),
+        gridspec_kw={"width_ratios": [0.96, 1.14]},
+    )
+    fig.subplots_adjust(wspace=0.25, top=0.79)
+
+    # ---- (a) Breast Cancer 单压力工况对比 (random s=0.5 vs. feature_shift s=1.0) ----
+    bc_groups = [
+        ("random_s0.5", "ARI", "ARI"),
+        ("random_s0.5", "ACC", "ACC"),
+        ("feature_shift_s1.0", "ARI", "ARI"),
+        ("feature_shift_s1.0", "ACC", "ACC"),
+    ]
+    bc_methods = [
+        ("Centralized", "Centralized (Ref.)", PALETTE["central"]),
+        ("LLSA_B", "LLSA (Variant B)", PALETTE["llsa_b"]),
+        ("DML", "DML ($c=20$)", PALETTE["dml"]),
+    ]
+    x_a = np.array([0.0, 0.95, 2.15, 3.10])
+    bw_a = 0.24
+
+    ax_a.grid(True, axis="y", linestyle="--", zorder=0)
+    ax_a.set_axisbelow(True)
+
+    for j, (m_key, lbl, col) in enumerate(bc_methods):
+        means, stds = [], []
+        for reg_key, metric_k, _ in bc_groups:
+            row = next(
+                r for r in s7_single_rows
+                if r["dataset"] == "breast_cancer" and r["regime"] == reg_key and r["method"] == m_key
+            )
+            means.append(float(row[f"{metric_k}_mean"]))
+            stds.append(float(row[f"{metric_k}_std"]))
+        pos = x_a + (j - 1.0) * bw_a
+        ax_a.bar(
+            pos, means, width=bw_a, yerr=stds, capsize=2.0,
+            color=col, edgecolor="white", linewidth=0.5,
+            error_kw=dict(elinewidth=0.8, ecolor="#333333"),
+            label=lbl, zorder=3,
+        )
+        for idx_g, (xp, ym, ys) in enumerate(zip(pos, means, stds)):
+            if m_key == "LLSA_B":
+                x_txt = xp + (0.04 if idx_g == 2 else 0.0)
+                ax_a.text(
+                    x_txt, ym + ys + 0.020, f"{ym:.3f}",
+                    ha="center", va="bottom", fontsize=6.6,
+                    fontweight="bold", color=PALETTE["llsa_b"],
+                )
+            elif idx_g in (0, 2) and m_key == "Centralized":
+                ax_a.text(
+                    xp - 0.03, ym + ys + 0.018, f"{ym:.3f}",
+                    ha="center", va="bottom", fontsize=6.2, color="#333333",
+                )
+
+    ax_a.axvline(1.55, color="#CBD5E1", linestyle=":", linewidth=1.0, zorder=1)
+    ax_a.set_title("(a) Breast Cancer Single-Stress Regimes", pad=8)
+    ax_a.set_xticks(x_a)
+    ax_a.set_xticklabels([g[2] for g in bc_groups], fontsize=8.0)
+    ax_a.text(0.475, -0.145, "Random ($s=0.5$)", transform=ax_a.get_xaxis_transform(),
+              ha="center", va="top", fontsize=7.8, fontweight="bold", color="#222222")
+    ax_a.text(2.625, -0.145, "Feature Shift ($s=1.0$)", transform=ax_a.get_xaxis_transform(),
+              ha="center", va="top", fontsize=7.8, fontweight="bold", color="#222222")
+    ax_a.set_xlim(-0.52, 3.62)
+    ax_a.set_ylabel("Score (ARI / ACC, mean ± SD)")
+    ax_a.set_ylim(0.0, 1.08)
+    ax_a.legend(
+        loc="upper center", bbox_to_anchor=(0.50, 1.33),
+        ncol=3, fontsize=6.6, frameon=True, edgecolor="#CCCCCC", fancybox=False,
+    )
+
+    # ---- (b) 双重压力 (feature_shift, s=0.5) 逐种子 AutoSwitch 耗时与加速比对比 (严格对齐表 13) ----
+    ds_specs = [
+        ("Wine", "Wine"),
+        ("Breast Cancer", "Breast\nCancer"),
+        ("Digits", "Digits"),
+        ("USPS", "USPS"),
+    ]
+    strat_specs = [
+        ("Always_B", "time_B_ms", "B_ARI", "Always-B (Dual $O(Nr^2)$)", PALETTE["llsa_a"]),
+        ("AutoSwitch", "AutoSwitch_time_ms", "AutoSwitch_ARI", "AutoSwitch (Proposed)", PALETTE["llsa_b"]),
+        ("Always_A_clip", "time_A_ms", "A_clip_ARI", "Always-ClipA (Explicit)", "#7F8C8D"),
+    ]
+
+    x_b = np.arange(len(ds_specs)) * 1.08
+    bw_b = 0.27
+    ax_b.grid(True, axis="y", linestyle="--", zorder=0)
+    ax_b.set_axisbelow(True)
+
+    stats_b = {}
+    xtick_b = []
+    for ds_name, ds_short in ds_specs:
+        sub = [r for r in s7_autoswitch_rows if r["dataset"] == ds_name]
+        assert len(sub) == 10, f"Unexpected seed count for {ds_name}: {len(sub)}"
+        n_alarm = sum(int(r["alarm"]) for r in sub)
+        xtick_b.append(f"{ds_short}\n({n_alarm}/10 alarms)")
+        stats_b[ds_name] = {"alarms": n_alarm}
+        for s_key, t_col, ari_col, _, _ in strat_specs:
+            t_arr = np.array([float(r[t_col]) for r in sub])
+            a_arr = np.array([float(r[ari_col]) for r in sub])
+            stats_b[ds_name][s_key] = {
+                "t_mean": float(t_arr.mean()),
+                "a_mean": float(a_arr.mean()),
+            }
+
+    usps_auto_ms = stats_b["USPS"]["AutoSwitch"]["t_mean"]
+    usps_clip_ms = stats_b["USPS"]["Always_A_clip"]["t_mean"]
+    usps_save_pct = 100.0 * (usps_clip_ms - usps_auto_ms) / usps_clip_ms
+    usps_speedup = usps_clip_ms / usps_auto_ms
+    assert abs(usps_auto_ms - 2841.8709) < 0.01 and abs(usps_clip_ms - 3905.8366) < 0.01
+    assert abs(usps_save_pct - 27.2404) < 0.02 and abs(usps_speedup - 1.3744) < 0.005
+
+    dig_auto_ms = stats_b["Digits"]["AutoSwitch"]["t_mean"]
+    dig_clip_ms = stats_b["Digits"]["Always_A_clip"]["t_mean"]
+    dig_save_pct = 100.0 * (dig_clip_ms - dig_auto_ms) / dig_clip_ms
+    dig_speedup = dig_clip_ms / dig_auto_ms
+    assert abs(dig_speedup - 14.1565) < 0.02
+
+    for j, (s_key, _, _, lbl, col) in enumerate(strat_specs):
+        t_vals = [stats_b[ds][s_key]["t_mean"] for ds, _ in ds_specs]
+        pos = x_b + (j - 1.0) * bw_b
+        ax_b.bar(
+            pos, t_vals, width=bw_b, color=col, edgecolor="white", linewidth=0.5,
+            label=lbl, zorder=3,
+        )
+        for xp, tv in zip(pos, t_vals):
+            lbl_t = f"{tv:.0f}" if tv >= 100.0 else f"{tv:.1f}"
+            ax_b.text(
+                xp, tv * 1.14, lbl_t, ha="center", va="bottom",
+                fontsize=6.0, fontweight="bold" if s_key == "AutoSwitch" else "normal",
+                color=PALETTE["llsa_b"] if s_key == "AutoSwitch" else "#333333",
+            )
+
+    ax_b.annotate(
+        f"-{dig_save_pct:.2f}% time\n({dig_speedup:.1f}$\\times$ faster)",
+        xy=(x_b[2], dig_auto_ms * 1.72), xytext=(x_b[2] - 0.25, 520.0),
+        ha="center", va="bottom", fontsize=6.4, fontweight="bold", color="#005587",
+        bbox=dict(boxstyle="round,pad=0.17", facecolor=PALETTE["gain_bg"], edgecolor=PALETTE["gain_edge"], lw=0.6),
+        arrowprops=dict(arrowstyle="->", color=PALETTE["llsa_b"], lw=0.85),
+        zorder=7,
+    )
+    usps_ari_b = stats_b["USPS"]["Always_B"]["a_mean"]
+    usps_ari_auto = stats_b["USPS"]["AutoSwitch"]["a_mean"]
+    ax_b.annotate(
+        f"-{usps_save_pct:.2f}% time ({usps_speedup:.2f}$\\times$)\nARI: {usps_ari_b:.3f}$\\rightarrow${usps_ari_auto:.3f}",
+        xy=(x_b[3], usps_auto_ms * 1.72), xytext=(x_b[3] - 0.28, 1.05e4),
+        ha="center", va="bottom", fontsize=6.4, fontweight="bold", color="#005587",
+        bbox=dict(boxstyle="round,pad=0.18", facecolor=PALETTE["gain_bg"], edgecolor=PALETTE["gain_edge"], lw=0.6),
+        arrowprops=dict(arrowstyle="->", color=PALETTE["llsa_b"], lw=0.85),
+        zorder=7,
+    )
+
+    ax_b.set_yscale("log")
+    ax_b.set_title("(b) Dual-Stress AutoSwitch Runtime & Speedup", pad=8)
+    ax_b.set_xticks(x_b)
+    ax_b.set_xticklabels(xtick_b, fontsize=7.4)
+    ax_b.set_ylabel("Mean Parallel Time (ms, log)")
+    ax_b.set_ylim(5.0, 5.5e4)
+    ax_b.legend(
+        loc="upper center", bbox_to_anchor=(0.50, 1.33),
+        ncol=2, fontsize=6.5, frameon=True, edgecolor="#CCCCCC", fancybox=False,
+    )
+
+    return save_pub_fig(fig, out_dir, "Fig_real_stress_and_alarm")
+
+
+# ---------------------------------------------------------------------------
+# 图 3: Fig_scaling_nodes_samples — 上行阶段 5c 多节点扩展 (a, b)；下行阶段 5d 万级样本扩展 (c, d)
 # ---------------------------------------------------------------------------
 def plot_fig_scaling_nodes_samples(s5c_rows, s5d_rows, out_dir: Path):
-    fig, axes = plt.subplots(2, 2, figsize=(DOUBLE_COL_IN, 4.65))
-    fig.subplots_adjust(wspace=0.26, hspace=0.38, top=0.88)
+    fig, axes = plt.subplots(2, 2, figsize=(DOUBLE_COL_IN, 4.90))
+    fig.subplots_adjust(wspace=0.28, hspace=0.40, top=0.92)
 
-    # ---- 左列 (a, c): 阶段 5c (balanced + random, m = 2, 5, 10) ----
+    # ---- 上行 (a, b): 阶段 5c (balanced + random, m = 2, 5, 10) ----
     m_vals = [2, 5, 10]
     x_m = np.arange(len(m_vals))
 
@@ -975,7 +1158,7 @@ def plot_fig_scaling_nodes_samples(s5c_rows, s5d_rows, out_dir: Path):
         return np.array(out)
 
     ax_a = axes[0, 0]
-    ax_c = axes[1, 0]
+    ax_b = axes[0, 1]
 
     series_5c = [
         ("集中式(上界)", "Centralized SC", PALETTE["central"], "--", "o"),
@@ -990,16 +1173,16 @@ def plot_fig_scaling_nodes_samples(s5c_rows, s5d_rows, out_dir: Path):
         y_m = get_5c_series(m_cn, "ARI_mean")
         ax_a.plot(x_m, y_m, linestyle=ls, marker=mk, color=col, label=lbl,
                   markeredgecolor="white", markeredgewidth=0.5)
-    ax_a.set_title("(a) Stage 5c: ARI vs. Node Count $m$")
+    ax_a.set_title("(a) Multi-Node Scaling: ARI vs. $m$")
     ax_a.set_xticks(x_m)
-    ax_a.set_xticklabels([f"m = {mv}" for mv in m_vals])
-    ax_a.set_ylabel("ARI ($N=900, K=3$)")
-    ax_a.set_ylim(0.0, 1.03)
+    ax_a.set_xticklabels([f"$m = {mv}$" for mv in m_vals])
+    ax_a.set_ylabel("ARI ($N=900, k=3$)")
+    ax_a.set_ylim(0.0, 1.04)
     ax_a.legend(loc="lower left", fontsize=6.9, frameon=True, edgecolor="#DDDDDD", ncol=1)
 
-    # (c) 单节点最大核矩阵对数计算量 (柱状对数坐标)
-    ax_c.grid(True, axis="y", linestyle="--", zorder=0)
-    ax_c.set_axisbelow(True)
+    # (b) 单节点最大核矩阵对数计算量 (柱状对数坐标)
+    ax_b.grid(True, axis="y", linestyle="--", zorder=0)
+    ax_b.set_axisbelow(True)
     bar_methods = [
         ("集中式(上界)", "Centralized ($N^2$)", PALETTE["central"]),
         ("本文(有对齐,r=3)", "LLSA ($(n_i+a)^2$)", PALETTE["llsa_b"]),
@@ -1010,27 +1193,27 @@ def plot_fig_scaling_nodes_samples(s5c_rows, s5d_rows, out_dir: Path):
     for j, (m_cn, lbl, col) in enumerate(bar_methods):
         vals = get_5c_series(m_cn, "max_node_pairs")
         pos = x_m + (j - 1.5) * bw
-        bars = ax_c.bar(pos, vals, width=bw, color=col, edgecolor="white", linewidth=0.5, label=lbl, zorder=3)
+        ax_b.bar(pos, vals, width=bw, color=col, edgecolor="white", linewidth=0.5, label=lbl, zorder=3)
         if m_cn == "本文(有对齐,r=3)":
             for xp, vp in zip(pos, vals):
-                ax_c.text(xp, vp * 1.18, f"{vp/1e3:.0f}k", ha="center", va="bottom",
+                ax_b.text(xp, vp * 1.18, f"{vp/1e3:.0f}k", ha="center", va="bottom",
                           fontsize=6.8, fontweight="bold", color=PALETTE["llsa_b"])
 
-    # 标注 m=10 相对集中式的 81x 单机核计算削减（置于 m=5 与 m=10 柱间空白通道）
-    ax_c.annotate("81$\\times$ lower\nthan Cent.", xy=(x_m[-1] - 0.5 * bw, 10000),
+    ax_b.annotate("81$\\times$ lower\nthan Cent.", xy=(x_m[-1] - 0.5 * bw, 10000),
                   xytext=(x_m[-1] - 0.53, 1.45e5),
                   fontsize=6.8, fontweight="bold", color="#005587", ha="center",
                   arrowprops=dict(arrowstyle="->", color=PALETTE["llsa_b"], lw=0.9))
 
-    ax_c.set_yscale("log")
-    ax_c.set_title("(c) Stage 5c: Max Per-Node Kernel Pairs")
-    ax_c.set_xticks(x_m)
-    ax_c.set_xticklabels([f"m = {mv}" for mv in m_vals])
-    ax_c.set_ylabel("Kernel Evaluations (log)")
-    ax_c.set_ylim(5e2, 1.4e7)
-    ax_c.legend(loc="upper right", fontsize=6.6, frameon=True, edgecolor="#DDDDDD", ncol=2)
+    ax_b.set_yscale("log")
+    ax_b.set_title("(b) Max Per-Node Kernel Pairs")
+    ax_b.set_xticks(x_m)
+    ax_b.set_xticklabels([f"$m = {mv}$" for mv in m_vals])
+    ax_b.set_ylabel("Kernel Evaluations (log)")
+    ax_b.set_ylim(5e2, 1.6e7)
+    ax_b.set_yticks([1e3, 1e4, 1e5, 1e6, 1e7])
+    ax_b.legend(loc="upper right", fontsize=6.5, frameon=True, edgecolor="#DDDDDD", ncol=2)
 
-    # ---- 右列 (b, d): 阶段 5d 万级样本扩展 (random, m=5, N=2000, 5000, 10000) ----
+    # ---- 下行 (c, d): 阶段 5d 万级样本扩展 (random, m=5, N=2000, 5000, 10000) ----
     n_vals = [2000, 5000, 10000]
     x_n = np.arange(len(n_vals))
 
@@ -1051,49 +1234,55 @@ def plot_fig_scaling_nodes_samples(s5c_rows, s5d_rows, out_dir: Path):
         ("本文(版本B对偶,r=3)", "LLSA Ver. B Dual ($O(Nr^2)$)", PALETTE["llsa_b"], "-", "D"),
     ]
 
-    ax_b = axes[0, 1]
+    ax_c = axes[1, 0]
     ax_d = axes[1, 1]
 
-    # (b) 并行墙钟耗时 (ms, 对数坐标)
-    ax_b.grid(True, linestyle="--", zorder=0)
+    # (c) 并行墙钟耗时 (ms, 对数坐标) — 显式正序 YLim=[10, 8e3], YTick=[10, 100, 1000]
+    ax_c.grid(True, linestyle="--", zorder=0)
     for m_cn, lbl, col, ls, mk in series_5d:
         t_vals = get_5d_series(m_cn, "t_parallel_ms")
-        ax_b.plot(x_n, t_vals, linestyle=ls, marker=mk, color=col, label=lbl,
+        ax_c.plot(x_n, t_vals, linestyle=ls, marker=mk, color=col, label=lbl,
                   markeredgecolor="white", markeredgewidth=0.6)
         if m_cn == "本文(版本B对偶,r=3)":
             for xp, tv in zip(x_n, t_vals):
                 if xp == 0:
-                    ax_b.text(xp + 0.05, tv * 1.15, f"{tv:.0f} ms", ha="left", va="bottom",
-                              fontsize=7.1, fontweight="bold", color=PALETTE["llsa_b"])
+                    ax_c.text(xp + 0.05, tv * 0.72, f"{tv:.0f} ms", ha="left", va="top",
+                              fontsize=7.0, fontweight="bold", color=PALETTE["llsa_b"])
+                elif xp == 1:
+                    ax_c.text(xp, tv * 0.68, f"{tv:.0f} ms", ha="center", va="top",
+                              fontsize=7.0, fontweight="bold", color=PALETTE["llsa_b"])
                 else:
-                    ax_b.text(xp, tv * 0.70, f"{tv:.0f} ms", ha="center", va="top",
-                              fontsize=7.1, fontweight="bold", color=PALETTE["llsa_b"])
+                    ax_c.text(xp - 0.02, tv * 0.68, f"{tv:.0f} ms", ha="right", va="top",
+                              fontsize=7.0, fontweight="bold", color=PALETTE["llsa_b"])
         else:
             tv_last = t_vals[-1]
             if m_cn == "集中式(上界)":
-                ax_b.text(2 - 0.04, tv_last * 1.15, f"{tv_last:.0f} ms", ha="right", va="bottom",
+                ax_c.text(2 - 0.04, tv_last * 1.18, f"{tv_last:.0f} ms", ha="right", va="bottom",
                           fontsize=7.0, color=col, fontweight="bold")
             else:
-                ax_b.text(2 - 0.04, tv_last * 0.72, f"{tv_last:.0f} ms", ha="right", va="top",
+                ax_c.text(2 - 0.04, tv_last * 0.68, f"{tv_last:.0f} ms", ha="right", va="top",
                           fontsize=7.0, color=col, fontweight="bold")
 
     t_ce_10k = get_5d_series("集中式(上界)", "t_parallel_ms")[-1]
     t_b_10k = get_5d_series("本文(版本B对偶,r=3)", "t_parallel_ms")[-1]
     speedup = t_ce_10k / t_b_10k
-    ax_b.annotate(
+    ax_c.annotate(
         f"{speedup:.1f}$\\times$ faster\nvs. Centralized",
-        xy=(x_n[-1], t_b_10k), xytext=(1.02, 210.0),
-        fontsize=7.0, fontweight="bold", color="#005587",
+        xy=(x_n[-1], t_b_10k), xytext=(0.98, 220.0),
+        fontsize=6.9, fontweight="bold", color="#005587",
         bbox=dict(boxstyle="round,pad=0.18", facecolor=PALETTE["gain_bg"], edgecolor=PALETTE["gain_edge"], lw=0.6),
         arrowprops=dict(arrowstyle="->", color=PALETTE["llsa_b"], lw=0.9),
     )
-    ax_b.set_yscale("log")
-    ax_b.set_title("(b) Stage 5d: Parallel Wall-Clock Time")
-    ax_b.set_xticks(x_n)
-    ax_b.set_xticklabels([f"N = {nv:,}" for nv in n_vals])
-    ax_b.set_ylabel("Parallel Time (ms, log)")
-    ax_b.set_ylim(20, 2.2e4)
-    ax_b.legend(loc="upper left", fontsize=6.7, frameon=True, edgecolor="#DDDDDD")
+    ax_c.set_yscale("log")
+    ax_c.set_ylim(10.0, 8e3)
+    ax_c.set_yticks([10, 100, 1000])
+    ax_c.set_yticklabels(["10", "100", "1000"])
+    ax_c.yaxis.set_minor_formatter(mticker.NullFormatter())
+    ax_c.set_title("(c) Parallel Wall-Clock Time ($m=5$)")
+    ax_c.set_xticks(x_n)
+    ax_c.set_xticklabels([f"$N = {nv:,}$" for nv in n_vals])
+    ax_c.set_ylabel("Parallel Time (ms, log)")
+    ax_c.legend(loc="upper left", fontsize=6.0, frameon=True, edgecolor="#DDDDDD")
 
     # (d) 峰值内存占用 (MB, 对数坐标)
     ax_d.grid(True, linestyle="--", zorder=0)
@@ -1104,18 +1293,17 @@ def plot_fig_scaling_nodes_samples(s5c_rows, s5d_rows, out_dir: Path):
         if m_cn == "本文(版本B对偶,r=3)":
             ax_d.text(0.0, mem_vals[0] * 1.38, f"{mem_vals[0]:.1f} MB", ha="left", va="bottom",
                       fontsize=7.0, fontweight="bold", color=PALETTE["llsa_b"])
-            ax_d.text(1 - 0.05, mem_vals[1] * 1.18, f"{mem_vals[1]:.1f} MB", ha="right", va="bottom",
+            ax_d.text(1 - 0.05, mem_vals[1] * 1.22, f"{mem_vals[1]:.1f} MB", ha="right", va="bottom",
                       fontsize=7.0, fontweight="bold", color=PALETTE["llsa_b"])
-            ax_d.text(2 - 0.04, mem_vals[2] * 1.16, f"{mem_vals[2]:.1f} MB", ha="right", va="bottom",
+            ax_d.text(2 - 0.04, mem_vals[2] * 1.20, f"{mem_vals[2]:.1f} MB", ha="right", va="bottom",
                       fontsize=7.0, fontweight="bold", color=PALETTE["llsa_b"])
         else:
             mv_last = mem_vals[-1]
-            off_m = 1.16 if m_cn == "集中式(上界)" else 0.68
+            off_m = 1.18 if m_cn == "集中式(上界)" else 0.64
             va_m = "bottom" if m_cn == "集中式(上界)" else "top"
             ax_d.text(2 - 0.04, mv_last * off_m, f"{mv_last:.0f} MB", ha="right", va=va_m,
                       fontsize=7.0, color=col, fontweight="bold")
 
-    # 标出 N=10,000, m=10 时版本 B 进一步降至 24.7 MB（置于右下空白区无碰撞）
     row_10k_m10_b = next(
         r for r in s5d_rows
         if r["anchor_mode"] == "random" and int(r["N"]) == 10000
@@ -1126,18 +1314,19 @@ def plot_fig_scaling_nodes_samples(s5c_rows, s5d_rows, out_dir: Path):
                  label=f"LLSA Ver. B ($m=10$: {mem_m10:.1f} MB)")
     ax_d.annotate(
         f"$m=10$: {mem_m10:.1f} MB\n(97$\\times$ less RAM)",
-        xy=(2, mem_m10), xytext=(1.08, 4.2),
+        xy=(2, mem_m10), xytext=(1.02, 4.2),
         fontsize=6.9, fontweight="bold", color="#006B4E",
         arrowprops=dict(arrowstyle="->", color="#009E73", lw=0.9, connectionstyle="arc3,rad=-0.12"),
     )
 
     ax_d.set_yscale("log")
-    ax_d.set_title("(d) Stage 5d: Peak Memory Footprint")
+    ax_d.set_title("(d) Peak Memory Footprint ($m=5$)")
     ax_d.set_xticks(x_n)
-    ax_d.set_xticklabels([f"N = {nv:,}" for nv in n_vals])
+    ax_d.set_xticklabels([f"$N = {nv:,}$" for nv in n_vals])
     ax_d.set_ylabel("Peak Memory (MB, log)")
     ax_d.set_ylim(2.2, 4.5e4)
-    ax_d.legend(loc="upper left", fontsize=6.5, frameon=True, edgecolor="#DDDDDD")
+    ax_d.set_yticks([10, 100, 1000, 10000])
+    ax_d.legend(loc="upper left", fontsize=6.3, frameon=True, edgecolor="#DDDDDD")
 
     return save_pub_fig(fig, out_dir, "Fig_scaling_nodes_samples")
 
@@ -1527,6 +1716,8 @@ def main():
     s5e_hd_rows = read_csv_rows(res_dir / "stage5e_sub4_highdim.csv")
     s6_rows = read_csv_rows(res_dir / "stage6_real_datasets_refined.csv")
     s7_ablation_rows = read_csv_rows(res_dir / "stage7_rebuttal" / "stage7_same_factor_main_40seeds.csv")
+    s7_single_rows = read_csv_rows(res_dir / "stage7_rebuttal" / "stage7_single_stress_summary.csv")
+    s7_autoswitch_rows = read_csv_rows(res_dir / "stage7_rebuttal" / "stage7_autoswitch_per_seed.csv")
     s8_whiten_rows = read_csv_rows(res_dir / "stage8_reviewer" / "whitening.csv")
     nys_sweep_rows = read_csv_rows(res_dir / "stage8b_tier2" / "usps_nystrom_sweep.csv")
 
@@ -1537,6 +1728,7 @@ def main():
     plot_fig_rank_and_highdim(s5e_rank_rows, s5e_hd_rows, out_dir)
     plot_fig_real_ablation_and_acc(s7_ablation_rows, s8_whiten_rows, s6_rows, out_dir)
     plot_fig_usps_pareto(s6_rows, s7_ablation_rows, nys_sweep_rows, out_dir)
+    plot_fig_real_stress_and_alarm(s7_single_rows, s7_autoswitch_rows, out_dir)
     plot_fig_ablation_real(s6_rows, per_ds_stats, out_dir)
     plot_fig_sensitivity_and_boundaries(s5e_anc_rows, s6_rows, out_dir)
 
@@ -1544,7 +1736,7 @@ def main():
         s5a_rows, s5b_rows, s5c_rows, s5d_rows, s5e_anc_rows, s5e_hd_rows, s6_rows,
         per_ds_stats, out_dir
     )
-    print("全部 7 组出版级图表 (.pdf + 300 DPI .png) 与终稿数值核对清单生成完毕！")
+    print("全部 8 组出版级图表 (.pdf + 300 DPI .png) 与终稿数值核对清单生成完毕！")
 
 
 if __name__ == "__main__":
