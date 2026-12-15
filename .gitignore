@@ -25,5 +25,12 @@ presentation/
 Thumbs.db
 .idea/
 .vscode/
+.ipynb_checkpoints/
 *.swp
 *.tmp
+
+# Temporary rerun directories & binary array caches
+new-supplementary/
+*.npz
+*.npy
+*.pkl

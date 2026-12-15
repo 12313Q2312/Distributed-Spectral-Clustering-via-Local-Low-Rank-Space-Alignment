@@ -1,0 +1,3 @@
+# Preserve exact LF byte hashes for supplementary archive integrity checks across OSes
+experiments/run_supplementary_simulations.py text eol=lf
+results/supplementary/** text eol=lf
