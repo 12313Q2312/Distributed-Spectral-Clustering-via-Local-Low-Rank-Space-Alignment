@@ -1,4 +1,4 @@
-"""Export Table 13 from the archived paired timings without rerunning benchmarks."""
+"""Export AutoSwitch (revised Table 14). Keep legacy Stage 7 filenames."""
 import csv
 import hashlib
 from pathlib import Path
@@ -16,7 +16,7 @@ def main():
         raise ValueError("Expected 40 dual-stress rows")
     stats = []
     lines = [
-        "# Table 13 · Dual stress (feature_shift, s=0.5)", "",
+        "# Table 14 · Dual stress (feature_shift, s=0.5)", "",
         f"Source [per-seed CSV]({SOURCE.name}), SHA-256 `{hashlib.sha256(raw).hexdigest()}`.",
         "", "Times are arithmetic means in ms. Savings = 100 × (1 − mean AutoSwitch / mean Always_A). "
         "Negative values indicate extra cost. Empty subsets have no estimate.", "",

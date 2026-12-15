@@ -72,8 +72,9 @@ LLSA enables $m$ distributed nodes to collaboratively perform global normalized 
 │   ├── stage8_reviewer_checks.py              # Stage 8: Ordinary whitening isolation, fixed-anchor rank control, fixed-sigma ref checks & bounds
 │   ├── stage8b_tier2_fixes.py                 # Stage 8b: Matrix-free clipped LinearOperator verification, tightened Prop 3 bounds & USPS Nyström sweep
 │   ├── stage9_mnist_colab.py                  # Stage 9: Full 70,000-sample MNIST scalability benchmark (--smoke-test supported locally)
-│   ├── export_table13.py                      # Export Table 13 per-seed AutoSwitch timings from archived Stage 7 CSV
-│   ├── export_english_sync_tables.py          # Zero-hardcoding exporter for unified English manuscript Tables 3–14
+│   ├── run_supplementary_simulations.py       # Tables 13 & 16: shift and anchor benchmarks
+│   ├── export_table13.py                      # Legacy filename for the Table 14 AutoSwitch timing export
+│   ├── export_english_sync_tables.py          # English manuscript results index, Tables 3–16
 │   └── generate_paper_figures.py              # Zero-hardcoding figure generator (.pdf + 300 DPI .png) & final numerical ledger builder
 ├── results/                                   # Persisted CSV logs, Markdown benchmark reports & camera-ready figures
 │   ├── stage5a_*.csv / .md                    # Stage 5a raw & aggregated results
@@ -86,7 +87,8 @@ LLSA enables $m$ distributed nodes to collaboratively perform global normalized 
 │   ├── stage8_reviewer/                       # Stage 8 whitening, controlled-rank, reference-node & Prop 3–4 bound CSVs
 │   ├── stage8b_tier2/                         # Stage 8b matrix-free RAM profile, tightened cross-block bounds & USPS Nyström sweep CSVs
 │   ├── stage9_mnist_colab/                    # Stage 9 MNIST scalability smoke / Colab outputs
-│   ├── paper_tables_english_sync.md           # Unified English manuscript Tables 3–14 synchronized from archived CSVs
+│   ├── supplementary/                        # Shift and anchor results, per seed and aggregated
+│   ├── paper_tables_english_sync.md           # English manuscript Tables 3–16
 │   └── paper_figures/                         # Publication-grade figures & authoritative numerical ledger
 │       ├── Fig_hard_geometry_and_cliff.pdf / .png
 │       ├── Fig_scaling_nodes_samples.pdf / .png
@@ -193,13 +195,28 @@ python reproduce.py --mode review
 python -m experiments.stage9_mnist_colab --smoke-test
 ```
 
-To export Table 13 from the archived timings, run `python -m experiments.export_table13` on a clean checkout. Rerunning Stage 7 replaces the timing source. The export records its SHA-256 and reports savings relative to Always_A.
+To export Table 14 (AutoSwitch) from the archived timings, run `python -m experiments.export_table13` on a clean checkout. Rerunning Stage 7 replaces the timing source. The export records its SHA-256 and reports savings relative to Always_A.
 
-Figure 6(b) counts bandwidth statistics ($2m$), anchor unicasts ($mad$ where applicable), and main-stage uploads and downloads. It excludes bandwidth replies and final labels. The Nyström sweep holds out $a$ landmarks, so the private sample count varies with $a$.
+The archived Stage 5–9 Figure 6(b) counts bandwidth statistics ($2m$), anchor unicasts ($mad$ where applicable), and main-stage uploads and downloads. The revised manuscript also counts $m$ bandwidth replies (5 values on USPS). Both conventions exclude final labels. The Nyström sweep holds out $a$ landmarks, so the private sample count varies with $a$.
 
 The [full MNIST run](results/stage9_mnist_colab/summary.md) used `python -m experiments.stage9_mnist_colab --seeds 0 1 2` in Colab. Centralized was excluded by design. Its OOM label is an estimate. The smoke test writes only to `smoke/`.
 
-### 6. Full End-to-End Reproduction (All Stages 1–8b + Figures)
+### 6. Supplementary shift and anchor benchmarks (Tables 13 and 16)
+
+The English manuscript now numbers AutoSwitch as Table 14 and MNIST as Table 15. The older filename `export_table13.py` and the Stage 7 timing paths are preserved for compatibility. They do not generate the bandwidth experiment.
+
+```bash
+# Recompute just Tables 13 and 16, keeping the checked-in results untouched.
+python -m experiments.run_supplementary_simulations --output-dir /tmp/llsa-supplementary
+# Rebuild the summaries from the checked-in per-seed CSVs without loading any dataset.
+python -m experiments.run_supplementary_simulations --summarize-only
+# Check the archives, stage controls and an independent latent-space calculation.
+python -m unittest discover -s tests -p "test_supplementary.py" -v
+```
+
+See the [protocol](results/supplementary/README.md), [summary](results/supplementary/supplementary_simulations_summary.md) and [reference environment](results/supplementary/environment.json). Omitting both flags regenerates these experiments in `results/supplementary/`. This series supersedes the supplementary values in earlier drafts. It runs separately from the original stage runner.
+
+### 7. Original reproduction workflow (Stages 1–8b + Figures)
 
 ```bash
 python reproduce.py --mode all
@@ -241,9 +258,9 @@ Public anchors ($a = 2K$) are held out independently prior to node partitioning 
 
 ---
 
-## Paper Tables & Figures to Authoritative CSV Mapping
+## Manuscript tables and figures
 
-Every numerical entry and vector figure in the manuscript is deterministically traceable to persisted CSV outputs under `results/`:
+The following mapping uses the revised English manuscript numbering. The [combined results index](results/paper_tables_english_sync.md) includes the supplementary benchmarks.
 
 | Manuscript Item | Description | Authoritative CSV / Artifact Path(s) | Generating Module |
 | :--- | :--- | :--- | :--- |
@@ -256,15 +273,17 @@ Every numerical entry and vector figure in the manuscript is deterministically t
 | **Table 9a/b & Fig. 5a** | Same-factor 5-way paired ablation (isolating ordinary whitening vs. degree weighting) & fixed-anchor $r=k+2$ control | `results/stage7_rebuttal/stage7_same_factor_main_40seeds.csv`, `results/stage8_reviewer/whitening.csv`, `results/stage8_reviewer/controlled_rank.csv`, `results/paper_figures/Fig_real_ablation_and_acc.pdf` | `experiments.stage7_review_rebuttal`, `experiments.stage8_reviewer_checks`, `experiments.generate_paper_figures` |
 | **Table 10, 11 & Fig. 6** | USPS ARI vs. (a) core uplink and (b) two-way traffic including initialization (DML $c \in \{20,50,80\}$ + Nyström $r=10, a \in \{20,50,100\}$) | `results/stage6_real_datasets_refined.csv`, `results/stage8b_tier2/usps_nystrom_sweep.csv`, `results/stage7_rebuttal/summary.md`, `results/paper_figures/Fig_usps_pareto.pdf` | `experiments.stage8b_tier2_fixes`, `experiments.stage7_review_rebuttal`, `experiments.generate_paper_figures` |
 | **Table 12** | Breast Cancer feature-shift fixed-bandwidth control & reference-node rotation diagnostics | `results/stage8_reviewer/fixed_bandwidth.csv`, `results/stage8_reviewer/reference_nodes.csv`, `results/stage8_reviewer/best_reference.csv` | `experiments.stage8_reviewer_checks` |
-| **Table 13 & Fig. 7** | Dual-stress (`feature_shift, s=0.5`) per-seed `AutoSwitch` & alarmed/unalarmed paired subset evaluation | `results/stage7_rebuttal/stage7_autoswitch_per_seed.csv`, [timings CSV](results/stage7_rebuttal/table13_timings.csv), [timings table](results/stage7_rebuttal/table13_timings.md), `results/paper_figures/Fig_real_stress_and_alarm.pdf` | `experiments.export_table13`, `experiments.generate_paper_figures` |
-| **Table 14 (MNIST Scalability)** | Full Colab run (70,000 samples, 69,980 private, 20 nodes, seeds 0–2) | [per-seed data](results/stage9_mnist_colab/per_seed.csv), [summary](results/stage9_mnist_colab/summary.md) | `experiments.stage9_mnist_colab` |
+| **Table 13** | Partition-invariant RMS bandwidth and principal angles | [Per-seed data](results/supplementary/table13_per_seed.csv), [summary](results/supplementary/table13_summary.csv) | `experiments.run_supplementary_simulations` |
+| **Table 14 & Fig. 7** | Dual-stress (`feature_shift, s=0.5`) per-seed `AutoSwitch` & alarmed/unalarmed paired subset evaluation | `results/stage7_rebuttal/stage7_autoswitch_per_seed.csv`, [timings CSV](results/stage7_rebuttal/table13_timings.csv), [timings table](results/stage7_rebuttal/table13_timings.md), `results/paper_figures/Fig_real_stress_and_alarm.pdf` | `experiments.export_table13`, `experiments.generate_paper_figures` |
+| **Table 15 (MNIST Scalability)** | Full Colab run (70,000 samples, 69,980 private, 20 nodes, seeds 0–2) | [per-seed data](results/stage9_mnist_colab/per_seed.csv), [summary](results/stage9_mnist_colab/summary.md) | `experiments.stage9_mnist_colab` |
+| **Table 16** | Alternative anchors and covariance controls | [Per-seed data](results/supplementary/table16_per_seed.csv), [summary](results/supplementary/table16_summary.csv) | `experiments.run_supplementary_simulations` |
 | **MNIST smoke test** | Separate 2,000-sample pipeline check | `results/stage9_mnist_colab/smoke/per_seed.csv`, `results/stage9_mnist_colab/smoke/summary.md` | `experiments.stage9_mnist_colab` |
 
 ---
 
 ## Reproducibility & Determinism Protocol
 
-- **Random Number Generation**: Every data generator, distributed partitioner, anchor sampler, bandwidth estimator, and K-Means initializer uses explicit `numpy.random.default_rng(seed)` / `random_state=seed` streams (`seeds = 0..9` for Stage 6 real datasets and Stage 5a/5b/5c/5e; `seeds = 0..4` / `0..2` for Stage 5d large-scale memory profiling).
+- **Random Number Generation**: Every data generator, distributed partitioner, anchor sampler, bandwidth estimator, and K-Means initializer uses explicit `numpy.random.default_rng(seed)` / `random_state=seed` streams (`seeds = 0..9` for Stage 6 real datasets, with Stage 5a using 2026 + repetition for generation and the repetition for clustering; `seeds = 0..4` / `0..2` for Stage 5d large-scale memory profiling).
 - **Hardware & Timing**: Reported wall-clock runtimes are measured on a single consumer Windows x86_64 CPU workstation (`OMP_NUM_THREADS=1`) using `time.perf_counter()`, decomposing execution into `max_worker_time` (simulated parallel local stage) + `server_time` = `parallel_wall_clock_time`. Peak memory is tracked via Python `tracemalloc`.
 
 ---

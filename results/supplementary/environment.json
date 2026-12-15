@@ -1,0 +1,25 @@
+{
+  "python": "3.12.16",
+  "numpy": "2.3.5",
+  "scipy": "1.17.0",
+  "sklearn": "1.8.0",
+  "threads": 1,
+  "seeds": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9
+  ],
+  "script_sha256": "0eda0bd50562c44a336d021b209745809d090f0745688b647b421ffa4271d74c",
+  "datasets": {
+    "breast_cancer": "6b202a2072f9a0385f405a8f8605b1b06f6f36ae6d23d9cd6cbbc0974a416bc7",
+    "digits": "20def7f70a702f0af9732fbba4375e147a7d54fe70d8c45569b8e7c1c7010c10",
+    "usps": "360541b0896613045bf4fbc0e53f08cb5d3b8a047096f5ce507fcc3430239798"
+  }
+}

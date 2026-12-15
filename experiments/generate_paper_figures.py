@@ -753,7 +753,7 @@ def plot_fig_real_ablation_and_acc(s7_ablation_rows, s8_whiten_rows, s6_rows, ou
         bbox=dict(boxstyle="round,pad=0.24", facecolor="#F8FAFC", edgecolor="#CBD5E1", lw=0.7),
         zorder=6,
     )
-    ax_a.set_title("(a) Same-Factor 5-Way Paired Ablation ($r=k$)", pad=8, fontsize=8.4)
+    ax_a.set_title("(a) Same-factor 5-way paired ablation ($r=k$)", pad=8, fontsize=8.4)
     ax_a.set_xticks(x_d)
     ax_a.set_xticklabels([d[2] for d in ds_order], fontsize=8.0)
     ax_a.set_ylabel("Adjusted Rand Index (ARI)")
@@ -805,7 +805,7 @@ def plot_fig_real_ablation_and_acc(s7_ablation_rows, s8_whiten_rows, s6_rows, ou
                     ha="center", va="bottom", fontsize=7.0, fontweight="bold", color=PALETTE["llsa_b"],
                 )
 
-    ax_b.set_title("(b) Main-Protocol Accuracy Across Public Datasets", pad=8, fontsize=8.4)
+    ax_b.set_title("(b) Main benchmark", pad=8, fontsize=8.4)
     ax_b.set_xticks(x_d)
     ax_b.set_xticklabels([d[2] for d in ds_order], fontsize=8.0)
     ax_b.set_ylabel("Clustering Accuracy (ACC)")

@@ -1,5 +1,5 @@
 """
-Export unified English manuscript tables (Tables 3--14) strictly from archived CSVs.
+Export unified English manuscript tables (Tables 3--16) from the stage archives and supplementary report.
 
 Zero hardcoded experimental numbers: every value is read directly from `results/` CSV files
 across Stages 5a--9 and formatted into clean publication-ready Markdown tables at:
@@ -118,9 +118,9 @@ def translate_case_prop3(case: str) -> str:
 
 def build_markdown() -> str:
     lines = [
-        "# English Manuscript Numerical Synchronization Tables (Tables 3--14)",
+        "# English Manuscript Numerical Synchronization Tables (Tables 3--16)",
         "",
-        "> **Provenance & Integrity Guarantee**: Every numerical value in this document is extracted programmatically from the archived Stage 5a--9 CSV files under `results/` via `python -u -m experiments.export_english_sync_tables`. Zero hardcoded numbers; zero modifications to core algorithms or archived primary CSVs. All `±` values denote `mean ± sample SD` unless otherwise specified.",
+        "> Sources include the Stage 5a--9 archives and the [supplementary results](supplementary/README.md) for Tables 13 and 16. The legacy Stage 7 timing filenames refer to the current Table 14. All `±` values denote `mean ± sample SD` unless otherwise specified.",
         "",
         "---",
         "",
@@ -133,7 +133,7 @@ def build_markdown() -> str:
     lines.extend([
         "## Table 3: Controlled Synthetic 3-Cluster Benchmark (Stage 5a)",
         "",
-        "- **Setup**: $N = 180$, $d = 2$, $K = 3$, $m = 2$, $r = 3$, $a = 6$, **10 seeds** (`0..9`), balanced split, bandwidth scale $s \\in \\{1.0, 0.5\\}$, anchor modes `{stratified, random, missing_cluster}`.",
+        "- **Setup**: $N = 180$, $d = 2$, $K = 3$, $m = 2$, $r = 3$, $a = 6$, **10 seeds** (generation `2026..2035`, clustering `0..9`), balanced split, bandwidth scale $s \\in \\{1.0, 0.5\\}$, anchor modes `{stratified, random, missing_cluster}`.",
         "- **Source**: `results/stage5a_summary.csv`.",
         "",
         "| Bandwidth $s$ | Anchor Mode | Method | ARI (mean ± SD) | NMI (mean ± SD) | Cross-Node Kernel Err | Kernel Pairs | Comm Scalars | Runtime (ms) |",
@@ -700,7 +700,12 @@ def build_markdown() -> str:
     lines.extend(["", "---", ""])
 
     # -----------------------------------------------------------------------
-    # Table 13: Dual-Stress Per-Seed AutoSwitch & Alarmed/Unalarmed Paired Subsets
+    # Keep the same generated supplementary report in both manuscript exports.
+    report = (RES / "supplementary/supplementary_simulations_summary.md").read_text(encoding="utf-8")
+    shift, anchors = report[report.index("## Table 13."):].split("## Table 16.", 1)
+    lines.extend([shift.strip(), "", "---", ""])
+
+    # Table 14: Dual-Stress Per-Seed AutoSwitch & Alarmed/Unalarmed Paired Subsets
     # -----------------------------------------------------------------------
     s7_auto = load_csv("stage7_rebuttal/stage7_autoswitch_per_seed.csv")
     t13_raw = (RES / "stage7_rebuttal/stage7_autoswitch_per_seed.csv").read_bytes()
@@ -708,7 +713,7 @@ def build_markdown() -> str:
     t13_timings = load_csv("stage7_rebuttal/table13_timings.csv")
 
     lines.extend([
-        "## Table 13: Dual-Stress (`feature_shift, s=0.5`) Per-Seed AutoSwitch & Subset Diagnostics (Stage 7)",
+        "## Table 14: Dual-Stress (`feature_shift, s=0.5`) Per-Seed AutoSwitch & Subset Diagnostics (Stage 7)",
         "",
         f"- **Source**: `results/stage7_rebuttal/stage7_autoswitch_per_seed.csv` (SHA-256: `{t13_sha}`) and `results/stage7_rebuttal/table13_timings.csv`.",
         "- **Alarm Condition**: $\\lambda_{\\max}(G) > 1.01 \\lor d_{\\min} \\le 0$. `Savings = 100 × (1 − AutoSwitch / Always_A)` (`Speedup = Always_A / AutoSwitch`).",
@@ -716,7 +721,7 @@ def build_markdown() -> str:
         "  - **USPS (all 10 seeds, 6/10 alarms)**: `AutoSwitch` = `2,841.9 ms` vs. `Always_A_clip` = `3,905.8 ms` → **`27.24%` runtime savings** (`72.76%` of `Always_A` time, **`1.37x` speedup**) while recovering ARI from `0.340` (`Always_B`) to `0.395` (`AutoSwitch`, vs. `0.401` `Always_A`).",
         "  - **Digits (all 10 seeds, 0/10 alarms)**: `AutoSwitch` = `96.3 ms` vs. `Always_A_clip` = `1,362.8 ms` → **`92.94%` runtime savings** (`7.06%` of `Always_A` time, **`14.2x` speedup**, exact `14.16x`).",
         "",
-        "### Table 13(a): All-Seed Strategy Comparison (10 Seeds per Dataset)",
+        "### Table 14(a): All-Seed Strategy Comparison (10 Seeds per Dataset)",
         "",
         "| Dataset | Alarms ($n/10$) | Strategy | ARI | ACC | NMI | Mean Parallel Time (ms) | Savings vs. Always_A | Speedup vs. Always_A |",
         "| :--- | :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: |",
@@ -745,7 +750,7 @@ def build_markdown() -> str:
 
     lines.extend([
         "",
-        "### Table 13(b): Paired Alarmed vs. Unalarmed Subsets (Same Factor $F$)",
+        "### Table 14(b): Paired Alarmed vs. Unalarmed Subsets (Same Factor $F$)",
         "",
         "| Dataset | Subset | $n$ | Always_B ARI | Always_A ARI | $\\Delta$ARI (A$-$B) | Always_B (ms) | AutoSwitch (ms) | Always_A (ms) | Savings vs. Always_A |",
         "| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
@@ -768,11 +773,11 @@ def build_markdown() -> str:
     lines.extend(["", "---", ""])
 
     # -----------------------------------------------------------------------
-    # Table 14: Full-Scale MNIST Scalability Benchmark (70,000 samples, 3 seeds)
+    # Table 15: Full-Scale MNIST Scalability Benchmark (70,000 samples, 3 seeds)
     # -----------------------------------------------------------------------
     mnist_rows = load_csv("stage9_mnist_colab/per_seed.csv")
     lines.extend([
-        "## Table 14: Full-Scale MNIST Scalability Benchmark (Stage 9, Colab)",
+        "## Table 15: Full-Scale MNIST Scalability Benchmark (Stage 9, Colab)",
         "",
         "- **Setup**: OpenML `mnist_784` v1 ($N_0 = 70,000, N = 69,980$ private evaluation samples, $d = 784, k = r = 10, a = 20, m = 20, s = 1.0$, **3 seeds** `0, 1, 2`).",
         "- **Hardware Environment**: Intel Xeon CPU @ 2.20 GHz, 8 logical CPUs, 54.75 GB RAM, Python 3.13.18, NumPy 2.4.6, SciPy 1.16.3, scikit-learn 1.6.1, single-threaded BLAS/OpenMP (`OMP_NUM_THREADS=1`).",
@@ -816,7 +821,7 @@ def build_markdown() -> str:
                 f"{ax_s} | {pl_s} | {lm_s} |"
             )
 
-    lines.append("")
+    lines.extend(["", "---", "", "## Table 16." + anchors.rstrip(), ""])
     return "\n".join(lines)
 
 

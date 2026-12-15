@@ -1,4 +1,4 @@
-# Table 13 · Dual stress (feature_shift, s=0.5)
+# Table 14 · Dual stress (feature_shift, s=0.5)
 
 Source [per-seed CSV](stage7_autoswitch_per_seed.csv), SHA-256 `51dcf009c4a67223036349a312c85ac448a10e94e0ae6ada69e28d5bb8beab35`.
 
