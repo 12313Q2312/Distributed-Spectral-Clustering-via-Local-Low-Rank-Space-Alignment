@@ -368,6 +368,7 @@ if __name__ == '__main__':
     parser=argparse.ArgumentParser()
     parser.add_argument("--task",choices=("ablation","autoswitch","bounds","communication","all"),default="all")
     task=parser.parse_args().task
+    OUT.mkdir(parents=True, exist_ok=True)
     if task in ("ablation","all"): run_ablation()
     if task in ("autoswitch","all"): run_autoswitch()
     if task in ("bounds","all"): run_bounds()

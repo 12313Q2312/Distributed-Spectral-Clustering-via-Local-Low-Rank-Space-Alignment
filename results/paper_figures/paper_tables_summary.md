@@ -1,12 +1,12 @@
 # 论文终稿数值核对清单（`paper_tables_summary.md`）
 
-> **数据溯源声明**：本清单由 `experiments/generate_paper_figures.py` 自动从 `results/` 目录下的阶段 5a～5e 及阶段 6（`stage6_real_datasets_refined.csv`）真实实验 CSV 逐项读取生成，**零手写硬编码、零空白格**，可直接作为撰写 Elsevier *Pattern Recognition* `main.tex` 正文与表格的唯一权威账单。
+> 本清单汇总阶段 5 至 8b 的实验记录。英文论文表格的数据来源见 README。
 
 ---
 
 ## 一、阶段 6 修补版：4 数据集 × 10 种子（共 40 组）配对消融逐种子胜率核验
 
-- **核验说明**：`results/stage6_real_datasets_refined.csv` 存储各方法在种子 `0..9` 上的聚合均值与标准差；为验证逐种子配对胜率，脚本按相同数据切分与核宽随机流重放了 `(random, s=1.0)` 下 `LLSA (有对齐)` vs. `LLSA (无对齐 Q_i=I)` 的 40 组配对实验（明细落盘至 `results/paper_figures/stage6_paired_ablation_40seeds.csv`；其中 `Wine / Breast Cancer / Digits` 因本地矩阵走确定性 `eigh`，重算均值与原 CSV 误差 `< 1e-12`；`USPS` 本地矩阵 `n_i+a ≈ 1876 > 1000` 走 ARPACK `eigsh` 随机初值，有对齐版因正交对齐吸收随机符号翻转与原 CSV 完全一致，无对齐版自身受随机符号翻转影响存在微小重抽样波动，下表聚合列一律严格引用原 CSV 落盘值）。
+- **核验说明**：配对消融使用固定初始向量的逐种子结果。旧版 Stage 6 的 USPS 无对齐分支使用随机初始向量，不能与本表混用。
 
 | 数据集 | 配对组数 | ACC 逐种子胜率 | ARI 逐种子胜率 | NMI 逐种子胜率 | 无对齐 ARI (均值±SD) | 对齐后 ARI (均值±SD) | 单次最小 ΔARI | 单次最大 ΔARI |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |

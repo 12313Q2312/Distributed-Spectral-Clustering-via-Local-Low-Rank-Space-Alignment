@@ -2,14 +2,14 @@
 论文出版级高清图表与终稿数值核对清单统一生成脚本 (Elsevier Pattern Recognition 排版规范)。
 
 严格原则：
-  1. 严禁手写硬编码任何实验数值，100% 从 results/ 下的阶段 5a~5e 与阶段 6 真实 CSV 文件读取。
+  1. 使用 results/ 下的阶段 5 至 8b 实验记录。
   2. 输出目录：results/paper_figures/
-     - Fig_hard_geometry_and_cliff.pdf / .png    (图 2: 困难几何截零恢复 + 极窄核单轴翻面悬崖与奇异值比联动)
+     - Fig_hard_geometry_and_cliff.pdf / .png    (图 2: 困难几何截零恢复 + 极窄核低 ARI 次数与奇异值比)
      - Fig_scaling_nodes_samples.pdf / .png      (图 3: 多节点扩展与万级样本耗时/峰值内存)
      - Fig_rank_and_highdim.pdf / .png           (图 4: 局部截断秩敏感性 + 高维谱去噪与通信占比)
      - Fig_real_ablation_and_acc.pdf / .png      (图 5: 同因子五路配对消融 5-Way Paired Ablation + 四公开集主实验 ACC)
      - Fig_usps_pareto.pdf / .png                (图 6: USPS ARI vs 主阶段上行及含初始化双向通信量帕累托图)
-     - Fig_real_stress_and_alarm.pdf / .png      (图 7: Breast Cancer 单压力对比 + 双重压力 AutoSwitch 耗时与加速比对比)
+     - Fig_real_stress_and_alarm.pdf / .png      (图 7: 四数据集单压力和双压力平均 ARI)
      - Fig_ablation_real.pdf / .png              (4 个真实数据集 Procrustes 对齐 vs 无对齐配对哑铃图)
      - Fig_sensitivity_and_boundaries.pdf / .png (锚点数敏感性 a=3~40 + 四工况适用边界热力图)
      - stage6_paired_ablation_40seeds.csv        (4 数据集 × 10 种子 = 40 组逐种子配对消融明细核验)
@@ -32,6 +32,11 @@ from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
 import matplotlib.ticker as mticker
 import numpy as np
+
+if __package__:
+    from .paper_metrics import stress_ari, two_way
+else:
+    from paper_metrics import stress_ari, two_way
 
 from src.kernels import estimate_global_sigma
 from src.metrics import clustering_scores
@@ -212,9 +217,7 @@ def verify_stage6_40seed_ablation(s6_rows, out_dir: Path, force_recompute=False)
 
         # 与 stage6_real_datasets_refined.csv 中的聚合数值核对
         # 注：Wine/BreastCancer/Digits 本地核尺寸 n_i+a <= 1000 走确定性 eigh，重放误差恒 < 1e-12；
-        # USPS 本地核尺寸 n_i+a ≈ 1876 > 1000 走 ARPACK eigsh（未传固定 v0 时初始向量依赖全局 np.random 状态），
-        # 有对齐版因 Procrustes 正交吸收任意符号翻转而高度稳健，无对齐版则受随机符号翻转影响产生微小统计波动，
-        # 图表均值与误差棒一律严格采用 stage6_real_datasets_refined.csv 原盘聚合值！
+        # The archived Stage 6 USPS NoAlign row predates fixed initialization.
         row_al_csv = next(
             row for row in s6_rows
             if row["dataset"] == dkey and row["partition"] == "random"
@@ -466,7 +469,7 @@ def plot_fig_hard_geometry_and_cliff(s5b_rows, s5b_diag_rows, out_dir: Path):
             ha="center", va="bottom", fontsize=7.0, fontweight="bold", color=PALETTE["llsa_b"],
         )
 
-    ax_a.set_title("(a) Missing-Cluster Clipping Recovery", pad=8)
+    ax_a.set_title("(a) Clipping with missing-cluster anchors", pad=8)
     ax_a.set_xticks(x_pos)
     ax_a.set_xticklabels([s[1] for s in scenarios], fontsize=7.8)
     ax_a.set_ylabel("Adjusted Rand Index (ARI)")
@@ -476,18 +479,19 @@ def plot_fig_hard_geometry_and_cliff(s5b_rows, s5b_diag_rows, out_dir: Path):
         ncol=2, fontsize=6.6, frameon=True, edgecolor="#CCCCCC", fancybox=False,
     )
 
-    # ---- (b) 极窄核宽 (s = 0.50 -> 0.12) 单轴翻面悬崖与奇异值比联动 ----
+    # ---- (b) 极窄核宽 (s = 0.50 -> 0.12) 低 ARI 次数与奇异值比 ----
     scales = [0.5, 0.3, 0.2, 0.12]
     x_s = np.arange(len(scales))
-    llsa_m, llsa_sd, nys_m, nys_sd, rho_axis, flips = [], [], [], [], [], []
+    llsa_m, llsa_sd, nys_m, nys_sd, rho_axis, failures = [], [], [], [], [], []
     for sc_val in scales:
         sub = [
             r for r in s5b_diag_rows
             if r["anchor_mode"] == "missing_cluster" and abs(float(r["sigma_scale"]) - sc_val) < 1e-9
         ]
+        if sorted(int(r["rep"]) for r in sub) != list(range(10)):
+            raise ValueError(f"Missing or duplicate boundary runs at s={sc_val}")
         b_arr = np.array([float(r["ARI_B"]) for r in sub])
         n_arr = np.array([float(r["ARI_nys3"]) for r in sub])
-        s_arr = np.array([max(float(r["sign_ratio"]), 1e-16) for r in sub])
         llsa_m.append(float(b_arr.mean()))
         llsa_sd.append(float(b_arr.std(ddof=1)))
         nys_m.append(float(n_arr.mean()))
@@ -495,7 +499,7 @@ def plot_fig_hard_geometry_and_cliff(s5b_rows, s5b_diag_rows, out_dir: Path):
         # 与正文 2.86e-6 -> 2.97e-11 算术均值口径严格一致
         raw_s = np.array([float(r["sign_ratio"]) for r in sub])
         rho_axis.append(max(float(raw_s.mean()), 1e-15))
-        flips.append(int(np.sum(b_arr < 0.95)))
+        failures.append(int(np.sum(b_arr < 0.95)))
 
     ax_b.grid(True, linestyle="--", zorder=0)
     l1 = ax_b.errorbar(
@@ -508,7 +512,7 @@ def plot_fig_hard_geometry_and_cliff(s5b_rows, s5b_diag_rows, out_dir: Path):
         capsize=2.5, elinewidth=0.9, markersize=5.2, markeredgecolor="white",
         markeredgewidth=0.6, label="Nyström ARI ($r=3$)", zorder=4,
     )
-    ax_b.set_title("(b) Sign-Flip Cliff & $\\rho_{\\mathrm{axis}}$ Response", pad=8)
+    ax_b.set_title("(b) Narrow kernels and conditioning", pad=8)
     ax_b.set_xticks(x_s)
     ax_b.set_xticklabels([f"$s={sv:.2f}$" for sv in scales], fontsize=7.8)
     ax_b.set_xlabel("Bandwidth Scale $s$ (narrowing $\\rightarrow$)")
@@ -527,7 +531,7 @@ def plot_fig_hard_geometry_and_cliff(s5b_rows, s5b_diag_rows, out_dir: Path):
     ax_b2.tick_params(axis="y", labelcolor=PALETTE["nys_sweep"], labelsize=7.4)
 
     ax_b.annotate(
-        f"{flips[-1]}/10 sign-flips\nARI = {llsa_m[-1]:.3f}",
+        f"{failures[-1]}/10 with ARI < 0.95\nARI = {llsa_m[-1]:.3f}",
         xy=(x_s[-1], llsa_m[-1]), xytext=(1.55, 0.90),
         fontsize=6.8, fontweight="bold", color="#005587",
         bbox=dict(boxstyle="round,pad=0.18", facecolor=PALETTE["gain_bg"], edgecolor=PALETTE["gain_edge"], lw=0.6),
@@ -843,21 +847,21 @@ def plot_fig_usps_pareto(s6_rows, s7_ablation_rows, nys_sweep_rows, out_dir: Pat
     fig, axes = plt.subplots(1, 2, figsize=(DOUBLE_COL_IN, 4.10), sharey=True)
     fig.subplots_adjust(wspace=0.16, top=0.75)
 
-    # Table 11 counts 2m bandwidth statistics, anchor unicasts and both
-    # main-stage directions. Final labels and bandwidth replies are excluded.
-    m, a, d = (int(r_llsa[key]) for key in ("m", "a", "d"))
+    # Table 11 includes the m bandwidth replies. Final labels are excluded.
+    m, a = int(r_llsa["m"]), int(r_llsa["a"])
     dml_rows = [r_d20, r_d50, r_d80]
     titles = [
         "(a) USPS: ARI vs. Core Uplink Volume",
         "(b) USPS: ARI vs. Total Two-Way Volume\n(incl. Init. Broadcast)",
     ]
     usps_acc_llsa = float(np.mean([float(r["LLSA_B_full_ACC"]) for r in s7_usps]))
-    assert abs(usps_acc_llsa - 0.700453) < 1e-4, f"Unexpected USPS ACC: {usps_acc_llsa}"
+    if sorted(int(r["seed"]) for r in s7_usps) != list(range(10)):
+        raise ValueError("Expected ten distinct USPS seeds")
     for total, (ax, title) in enumerate(zip(axes, titles)):
         def volume(row, down=0, anchors=0):
             count = int(row["main_upload_scalars"])
             if total:
-                count += int(row["init_upload_scalars"]) + down + m * anchors * d
+                count = two_way(row, down=down, anchors=anchors)
             return count / 1000
 
         ax.grid(True, linestyle="--", zorder=0)
@@ -888,7 +892,7 @@ def plot_fig_usps_pareto(s6_rows, s7_ablation_rows, nys_sweep_rows, out_dir: Pat
             )
 
         # 3. Nyström 同秩投影地标数扫描折线 (r = 10, a = 20, 50, 100)
-        ns_x = [int(r["total_comm_with_mad" if total else "main_upload_scalars"]) / 1000
+        ns_x = [(two_way(r) if total else int(r["main_upload_scalars"])) / 1000
                 for r in nys_sorted]
         ns_y = [float(r["ARI_mean"]) for r in nys_sorted]
         ns_sd = [float(r["ARI_std"]) for r in nys_sorted]
@@ -899,7 +903,7 @@ def plot_fig_usps_pareto(s6_rows, s7_ablation_rows, nys_sweep_rows, out_dir: Pat
             markeredgecolor=PALETTE["nys_sweep"], markeredgewidth=0.6, zorder=5,
             label="Nyström ($r=10,\\; a=20,50,100$)",
         )
-        ns_offsets = ([(7, -4, "left"), (7, -4, "left"), (-10, 6, "right")] if total
+        ns_offsets = ([(7, -4, "left"), (7, -4, "left"), (-17, 7, "right")] if total
                       else [(8, -3, "left"), (8, -6, "left"), (14, 5, "left")])
         for av, xv, yv, (ox, oy, ha_n) in zip(ns_a, ns_x, ns_y, ns_offsets):
             ax.annotate(
@@ -937,7 +941,7 @@ def plot_fig_usps_pareto(s6_rows, s7_ablation_rows, nys_sweep_rows, out_dir: Pat
         )
         badge_y = ly + 0.015
         badge_txt = (
-            f"LLSA ({lx:.2f}k, ARI {ly:.3f})"
+            f"LLSA ({lx:.3f}k, ARI {ly:.3f})"
             if total
             else f"LLSA ({lx:.2f}k, ARI {ly:.3f}, ACC {usps_acc_llsa:.3f})"
         )
@@ -967,171 +971,34 @@ def plot_fig_usps_pareto(s6_rows, s7_ablation_rows, nys_sweep_rows, out_dir: Pat
 
 
 # ---------------------------------------------------------------------------
-# 论文图 7: Fig_real_stress_and_alarm — Breast Cancer 单压力对比 (a) + AutoSwitch 耗时与加速比 (b)
-# ---------------------------------------------------------------------------
+# Figure 7 follows the two regimes in the manuscript. Table 14 reports timing.
 def plot_fig_real_stress_and_alarm(s7_single_rows, s7_autoswitch_rows, out_dir: Path):
-    fig, (ax_a, ax_b) = plt.subplots(
-        1, 2, figsize=(DOUBLE_COL_IN, 3.65),
-        gridspec_kw={"width_ratios": [0.96, 1.14]},
-    )
-    fig.subplots_adjust(wspace=0.25, top=0.79)
-
-    # ---- (a) Breast Cancer 单压力工况对比 (random s=0.5 vs. feature_shift s=1.0) ----
-    bc_groups = [
-        ("random_s0.5", "ARI", "ARI"),
-        ("random_s0.5", "ACC", "ACC"),
-        ("feature_shift_s1.0", "ARI", "ARI"),
-        ("feature_shift_s1.0", "ACC", "ACC"),
+    panels = stress_ari(s7_single_rows, s7_autoswitch_rows)
+    fig, axes = plt.subplots(1, 2, figsize=(DOUBLE_COL_IN, 3.35))
+    fig.subplots_adjust(wspace=0.28, top=0.80, bottom=0.22)
+    x = np.arange(4)
+    specs = [
+        ("(a) Single stress", ["Centralized", "LLSA B", "DML"],
+         ["#54677C", PALETTE["llsa_b"], PALETTE["dml"]], 1.0),
+        ("(b) Shift and half bandwidth", ["Always B", "AutoSwitch", "Always clip"],
+         [PALETTE["llsa_b"], "#008575", "#8751A6"], 0.5),
     ]
-    bc_methods = [
-        ("Centralized", "Centralized (Ref.)", PALETTE["central"]),
-        ("LLSA_B", "LLSA (Variant B)", PALETTE["llsa_b"]),
-        ("DML", "DML ($c=20$)", PALETTE["dml"]),
-    ]
-    x_a = np.array([0.0, 0.95, 2.15, 3.10])
-    bw_a = 0.24
-
-    ax_a.grid(True, axis="y", linestyle="--", zorder=0)
-    ax_a.set_axisbelow(True)
-
-    for j, (m_key, lbl, col) in enumerate(bc_methods):
-        means, stds = [], []
-        for reg_key, metric_k, _ in bc_groups:
-            row = next(
-                r for r in s7_single_rows
-                if r["dataset"] == "breast_cancer" and r["regime"] == reg_key and r["method"] == m_key
-            )
-            means.append(float(row[f"{metric_k}_mean"]))
-            stds.append(float(row[f"{metric_k}_std"]))
-        pos = x_a + (j - 1.0) * bw_a
-        ax_a.bar(
-            pos, means, width=bw_a, yerr=stds, capsize=2.0,
-            color=col, edgecolor="white", linewidth=0.5,
-            error_kw=dict(elinewidth=0.8, ecolor="#333333"),
-            label=lbl, zorder=3,
-        )
-        for idx_g, (xp, ym, ys) in enumerate(zip(pos, means, stds)):
-            if m_key == "LLSA_B":
-                x_txt = xp + (0.04 if idx_g == 2 else 0.0)
-                ax_a.text(
-                    x_txt, ym + ys + 0.020, f"{ym:.3f}",
-                    ha="center", va="bottom", fontsize=6.6,
-                    fontweight="bold", color=PALETTE["llsa_b"],
-                )
-            elif idx_g in (0, 2) and m_key == "Centralized":
-                ax_a.text(
-                    xp - 0.03, ym + ys + 0.018, f"{ym:.3f}",
-                    ha="center", va="bottom", fontsize=6.2, color="#333333",
-                )
-
-    ax_a.axvline(1.55, color="#CBD5E1", linestyle=":", linewidth=1.0, zorder=1)
-    ax_a.set_title("(a) Breast Cancer Single-Stress Regimes", pad=8)
-    ax_a.set_xticks(x_a)
-    ax_a.set_xticklabels([g[2] for g in bc_groups], fontsize=8.0)
-    ax_a.text(0.475, -0.145, "Random ($s=0.5$)", transform=ax_a.get_xaxis_transform(),
-              ha="center", va="top", fontsize=7.8, fontweight="bold", color="#222222")
-    ax_a.text(2.625, -0.145, "Feature Shift ($s=1.0$)", transform=ax_a.get_xaxis_transform(),
-              ha="center", va="top", fontsize=7.8, fontweight="bold", color="#222222")
-    ax_a.set_xlim(-0.52, 3.62)
-    ax_a.set_ylabel("Score (ARI / ACC, mean ± SD)")
-    ax_a.set_ylim(0.0, 1.08)
-    ax_a.legend(
-        loc="upper center", bbox_to_anchor=(0.50, 1.33),
-        ncol=3, fontsize=6.6, frameon=True, edgecolor="#CCCCCC", fancybox=False,
-    )
-
-    # ---- (b) 双重压力 (feature_shift, s=0.5) 逐种子 AutoSwitch 耗时与加速比对比 (严格对齐表 13) ----
-    ds_specs = [
-        ("Wine", "Wine"),
-        ("Breast Cancer", "Breast\nCancer"),
-        ("Digits", "Digits"),
-        ("USPS", "USPS"),
-    ]
-    strat_specs = [
-        ("Always_B", "time_B_ms", "B_ARI", "Always-B (Dual $O(Nr^2)$)", PALETTE["llsa_a"]),
-        ("AutoSwitch", "AutoSwitch_time_ms", "AutoSwitch_ARI", "AutoSwitch (Proposed)", PALETTE["llsa_b"]),
-        ("Always_A_clip", "time_A_ms", "A_clip_ARI", "Always-ClipA (Explicit)", "#7F8C8D"),
-    ]
-
-    x_b = np.arange(len(ds_specs)) * 1.08
-    bw_b = 0.27
-    ax_b.grid(True, axis="y", linestyle="--", zorder=0)
-    ax_b.set_axisbelow(True)
-
-    stats_b = {}
-    xtick_b = []
-    for ds_name, ds_short in ds_specs:
-        sub = [r for r in s7_autoswitch_rows if r["dataset"] == ds_name]
-        assert len(sub) == 10, f"Unexpected seed count for {ds_name}: {len(sub)}"
-        n_alarm = sum(int(r["alarm"]) for r in sub)
-        xtick_b.append(f"{ds_short}\n({n_alarm}/10 alarms)")
-        stats_b[ds_name] = {"alarms": n_alarm}
-        for s_key, t_col, ari_col, _, _ in strat_specs:
-            t_arr = np.array([float(r[t_col]) for r in sub])
-            a_arr = np.array([float(r[ari_col]) for r in sub])
-            stats_b[ds_name][s_key] = {
-                "t_mean": float(t_arr.mean()),
-                "a_mean": float(a_arr.mean()),
-            }
-
-    usps_auto_ms = stats_b["USPS"]["AutoSwitch"]["t_mean"]
-    usps_clip_ms = stats_b["USPS"]["Always_A_clip"]["t_mean"]
-    usps_save_pct = 100.0 * (usps_clip_ms - usps_auto_ms) / usps_clip_ms
-    usps_speedup = usps_clip_ms / usps_auto_ms
-    assert abs(usps_auto_ms - 2841.8709) < 0.01 and abs(usps_clip_ms - 3905.8366) < 0.01
-    assert abs(usps_save_pct - 27.2404) < 0.02 and abs(usps_speedup - 1.3744) < 0.005
-
-    dig_auto_ms = stats_b["Digits"]["AutoSwitch"]["t_mean"]
-    dig_clip_ms = stats_b["Digits"]["Always_A_clip"]["t_mean"]
-    dig_save_pct = 100.0 * (dig_clip_ms - dig_auto_ms) / dig_clip_ms
-    dig_speedup = dig_clip_ms / dig_auto_ms
-    assert abs(dig_speedup - 14.1565) < 0.02
-
-    for j, (s_key, _, _, lbl, col) in enumerate(strat_specs):
-        t_vals = [stats_b[ds][s_key]["t_mean"] for ds, _ in ds_specs]
-        pos = x_b + (j - 1.0) * bw_b
-        ax_b.bar(
-            pos, t_vals, width=bw_b, color=col, edgecolor="white", linewidth=0.5,
-            label=lbl, zorder=3,
-        )
-        for xp, tv in zip(pos, t_vals):
-            lbl_t = f"{tv:.0f}" if tv >= 100.0 else f"{tv:.1f}"
-            ax_b.text(
-                xp, tv * 1.14, lbl_t, ha="center", va="bottom",
-                fontsize=6.0, fontweight="bold" if s_key == "AutoSwitch" else "normal",
-                color=PALETTE["llsa_b"] if s_key == "AutoSwitch" else "#333333",
-            )
-
-    ax_b.annotate(
-        f"-{dig_save_pct:.2f}% time\n({dig_speedup:.1f}$\\times$ faster)",
-        xy=(x_b[2], dig_auto_ms * 1.72), xytext=(x_b[2] - 0.25, 520.0),
-        ha="center", va="bottom", fontsize=6.4, fontweight="bold", color="#005587",
-        bbox=dict(boxstyle="round,pad=0.17", facecolor=PALETTE["gain_bg"], edgecolor=PALETTE["gain_edge"], lw=0.6),
-        arrowprops=dict(arrowstyle="->", color=PALETTE["llsa_b"], lw=0.85),
-        zorder=7,
-    )
-    usps_ari_b = stats_b["USPS"]["Always_B"]["a_mean"]
-    usps_ari_auto = stats_b["USPS"]["AutoSwitch"]["a_mean"]
-    ax_b.annotate(
-        f"-{usps_save_pct:.2f}% time ({usps_speedup:.2f}$\\times$)\nARI: {usps_ari_b:.3f}$\\rightarrow${usps_ari_auto:.3f}",
-        xy=(x_b[3], usps_auto_ms * 1.72), xytext=(x_b[3] - 0.28, 1.05e4),
-        ha="center", va="bottom", fontsize=6.4, fontweight="bold", color="#005587",
-        bbox=dict(boxstyle="round,pad=0.18", facecolor=PALETTE["gain_bg"], edgecolor=PALETTE["gain_edge"], lw=0.6),
-        arrowprops=dict(arrowstyle="->", color=PALETTE["llsa_b"], lw=0.85),
-        zorder=7,
-    )
-
-    ax_b.set_yscale("log")
-    ax_b.set_title("(b) Dual-Stress AutoSwitch Runtime & Speedup", pad=8)
-    ax_b.set_xticks(x_b)
-    ax_b.set_xticklabels(xtick_b, fontsize=7.4)
-    ax_b.set_ylabel("Mean Parallel Time (ms, log)")
-    ax_b.set_ylim(5.0, 5.5e4)
-    ax_b.legend(
-        loc="upper center", bbox_to_anchor=(0.50, 1.33),
-        ncol=2, fontsize=6.5, frameon=True, edgecolor="#CCCCCC", fancybox=False,
-    )
-
+    for ax, values, (title, labels, colors, limit) in zip(axes, panels, specs):
+        ax.set_axisbelow(True)
+        ax.grid(axis="y", linestyle="--")
+        for j, (series, label, color) in enumerate(zip(zip(*values), labels, colors)):
+            ax.bar(x + (j - 1) * 0.255, series, width=0.245, color=color, label=label)
+        ax.set_title(title, pad=9)
+        ax.set_xticks(x, ["Wine", "BC", "Digits", "USPS"])
+        ax.set_ylabel("Mean ARI")
+        flat = np.asarray(values)
+        ax.set_ylim(min(0, flat.min() - 0.02) if flat.min() < 0 else 0,
+                    max(limit, flat.max() * 1.04))
+        ax.legend(loc="upper center", bbox_to_anchor=(0.5, 1.29), ncol=3,
+                  frameon=False, fontsize=7.1, handlelength=1, columnspacing=1)
+    fig.text(0.5, 0.035,
+             "Single stress: half bandwidth on Breast Cancer (BC), feature shift on the other datasets.",
+             ha="center", fontsize=7.4)
     return save_pub_fig(fig, out_dir, "Fig_real_stress_and_alarm")
 
 
@@ -1457,13 +1324,13 @@ def generate_paper_tables_summary(
     lines = [
         "# 论文终稿数值核对清单（`paper_tables_summary.md`）",
         "",
-        "> **数据溯源声明**：本清单由 `experiments/generate_paper_figures.py` 自动从 `results/` 目录下的阶段 5a～5e 及阶段 6（`stage6_real_datasets_refined.csv`）真实实验 CSV 逐项读取生成，**零手写硬编码、零空白格**，可直接作为撰写 Elsevier *Pattern Recognition* `main.tex` 正文与表格的唯一权威账单。",
+        "> 本清单汇总阶段 5 至 8b 的实验记录。英文论文表格的数据来源见 README。",
         "",
         "---",
         "",
         "## 一、阶段 6 修补版：4 数据集 × 10 种子（共 40 组）配对消融逐种子胜率核验",
         "",
-        "- **核验说明**：`results/stage6_real_datasets_refined.csv` 存储各方法在种子 `0..9` 上的聚合均值与标准差；为验证逐种子配对胜率，脚本按相同数据切分与核宽随机流重放了 `(random, s=1.0)` 下 `LLSA (有对齐)` vs. `LLSA (无对齐 Q_i=I)` 的 40 组配对实验（明细落盘至 `results/paper_figures/stage6_paired_ablation_40seeds.csv`；其中 `Wine / Breast Cancer / Digits` 因本地矩阵走确定性 `eigh`，重算均值与原 CSV 误差 `< 1e-12`；`USPS` 本地矩阵 `n_i+a ≈ 1876 > 1000` 走 ARPACK `eigsh` 随机初值，有对齐版因正交对齐吸收随机符号翻转与原 CSV 完全一致，无对齐版自身受随机符号翻转影响存在微小重抽样波动，下表聚合列一律严格引用原 CSV 落盘值）。",
+        "- **核验说明**：配对消融使用固定初始向量的逐种子结果。旧版 Stage 6 的 USPS 无对齐分支使用随机初始向量，不能与本表混用。",
         "",
         "| 数据集 | 配对组数 | ACC 逐种子胜率 | ARI 逐种子胜率 | NMI 逐种子胜率 | 无对齐 ARI (均值±SD) | 对齐后 ARI (均值±SD) | 单次最小 ΔARI | 单次最大 ΔARI |",
         "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
@@ -1487,7 +1354,7 @@ def generate_paper_tables_summary(
         )
 
     lines.extend([
-        f"| **合计 (Total)** | **40** | **{tot_acc_w}/40 (100%)** | **{tot_ari_w}/40 (100%)** | **{tot_nmi_w}/40 (100%)** | — | — | — | — |",
+        f"| **合计 (Total)** | **40** | **{tot_acc_w}/40 ({tot_acc_w / 40:.0%})** | **{tot_ari_w}/40 ({tot_ari_w / 40:.0%})** | **{tot_nmi_w}/40 ({tot_nmi_w / 40:.0%})** | — | — | — | — |",
         "",
         "---",
         "",
@@ -1721,7 +1588,18 @@ def main():
     s8_whiten_rows = read_csv_rows(res_dir / "stage8_reviewer" / "whitening.csv")
     nys_sweep_rows = read_csv_rows(res_dir / "stage8b_tier2" / "usps_nystrom_sweep.csv")
 
-    _, per_ds_stats = verify_stage6_40seed_ablation(s6_rows, out_dir, force_recompute=False)
+    pairs, per_ds_stats = verify_stage6_40seed_ablation(s6_rows, out_dir)
+    # Do not silently reuse a plot cache from an earlier Stage 7 run.
+    current = {(r["dataset"].lower().replace(" ", "_"), int(r["seed"])): r
+               for r in s7_ablation_rows}
+    keys = {(r["dataset"], int(r["seed"])) for r in pairs}
+    if len(keys) != 40 or len(pairs) != 40 or keys != set(current):
+        raise ValueError("Unexpected dataset/seed keys in paired ablations")
+    if any(abs(float(row[metric + "_" + branch]) -
+               float(current[row["dataset"], int(row["seed"])][column + metric])) > 1e-12
+           for row in pairs for metric in ("ACC", "ARI", "NMI")
+           for branch, column in (("aligned", "LLSA_B_full_"), ("unaligned", "NoAlign_LLSA_B_"))):
+        _, per_ds_stats = verify_stage6_40seed_ablation(s6_rows, out_dir, force_recompute=True)
 
     plot_fig_hard_geometry_and_cliff(s5b_rows, s5b_diag_rows, out_dir)
     plot_fig_scaling_nodes_samples(s5c_rows, s5d_rows, out_dir)

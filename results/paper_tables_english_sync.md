@@ -147,9 +147,11 @@
 | Label Skew (m=3, alpha=0.3) | LLSA (Aligned, r=k=3) | 0.686 ± 0.333 | 0.688 ± 0.318 | 0.700 | 1,440 |
 | Label Skew (m=3, alpha=0.3) | LLSA (Aligned, r=k+2=5) | 0.744 ± 0.336 | 0.773 ± 0.309 | 0.423 | 2,400 |
 
-### Table 5(b): Narrow-Kernel Sign-Flip Cliff & Axis Singular-Value Ratio $\rho_{\mathrm{axis}} = \gamma_r/\gamma_1$ (Missing-Cluster, 10 Seeds)
+### Table 5(b): Narrow-Kernel Sensitivity & Axis Singular-Value Ratio $\rho_{\mathrm{axis}} = \gamma_r/\gamma_1$ (Missing-Cluster, 10 Seeds)
 
-| Bandwidth Scale $s$ | LLSA ($r=3$) ARI | Nyström ($r=3$) ARI | Mean $\rho_{\mathrm{axis}}$ | Sign-Flip Count (ARI < 0.95) |
+These counts measure low ARI. The weakest direction can be numerically unstable, so the counts can vary with the linear algebra backend.
+
+| Bandwidth Scale $s$ | LLSA ($r=3$) ARI | Nyström ($r=3$) ARI | Mean $\rho_{\mathrm{axis}}$ | Trials with ARI < 0.95 |
 | :---: | :---: | :---: | :---: | :---: |
 | `0.50` | 1.000 ± 0.000 | 0.791 ± 0.206 | `3.25e-03` | 0/10 |
 | `0.30` | 1.000 ± 0.000 | 0.618 ± 0.160 | `2.77e-04` | 0/10 |
@@ -308,8 +310,7 @@
 ## Table 8: Main Public Dataset Comparison (Stages 6 & 7)
 
 - **Setup**: `random` partition, $s = 1.0$, $m = 5$, $r = k$, $a = 2k$, **10 seeds** (`0..9`). Anchors are held out prior to partitioning ($N = N_0 - 2k$, strict zero overlap).
-- **Key Verification (USPS, $N=9,278, d=256, k=10$)**: LLSA (Variant B, $r=10$) achieves **ACC = `0.700 ± 0.003`** (`0.700453` exact) vs. Centralized **`0.702 ± 0.000`** (`0.701692`), and **ARI = `0.588 ± 0.003`** (`0.587590`) vs. Centralized **`0.591 ± 0.001`** (`0.590866`), using only **3.95%** of centralized raw-feature upload scalars (`93,780` vs. `2,375,168`).
-- **Deterministic `eigsh` ($v_0 = \mathbf{1}$) Note on USPS NoAlign**: On Wine, Breast Cancer, and Digits ($n_i + a \le 1000$), local eigendecomposition uses deterministic `eigh`, so Stage 6 and Stage 7 match to `< 1e-12`. On USPS ($n_i + a \approx 1876 > 1000$), `eigsh` with fixed $v_0 = \mathbf{1}$ (Stage 7) yields `NoAlign` ACC = `0.618 ± 0.034`, ARI = `0.455 ± 0.049`, NMI = `0.530 ± 0.043` (whereas Stage 6 random-$v_0$ `eigsh` yielded `0.332 ± 0.034` / `0.146 ± 0.036` / `0.239 ± 0.043`; LLSA aligned is completely invariant to $v_0$: `0.700` ACC, `0.588` ARI in both).
+- USPS NoAlign quality comes from the fixed-initialization Stage 7 pairs. Timing comes from the input Stage 6 run. The archived Stage 6 run predates fixed initialization. See the [protocol comparison](reproduction/README.md).
 - **Sources**: `results/stage6_real_datasets_refined.csv`, `results/stage7_rebuttal/stage7_same_factor_main_40seeds.csv`.
 
 | Dataset ($N, d, k$) | Method | ACC (mean ± SD) | ARI (mean ± SD) | NMI (mean ± SD) | Main Upload | Init Upload | Upload vs. Cent. | $\lambda_{\max}(G)$ | $\rho_{\mathrm{plane}}$ | Max Worker (ms) | Parallel Time (ms) |
@@ -334,7 +335,7 @@
 | **Digits** ($N=1777, d=64, k=10$) | DML (c=20/node) | 0.748 ± 0.040 | 0.647 ± 0.027 | 0.738 ± 0.011 | 6,400 | 10 | 5.63% | — | — | 10.8 | 28.7 |
 | **USPS** ($N=9278, d=256, k=10$) | Centralized SC (Upper Bound) | 0.702 ± 0.000 | 0.591 ± 0.001 | 0.657 ± 0.000 | 2,375,168 | 0 | 100.00% | — | — | 0.0 | 16269.0 |
 | **USPS** ($N=9278, d=256, k=10$) | LLSA (Variant B, r=10) | 0.700 ± 0.003 | 0.588 ± 0.003 | 0.654 ± 0.004 | 93,780 | 10 | 3.95% | 1.0000 | 0.007 | 345.8 | 595.7 |
-| **USPS** ($N=9278, d=256, k=10$) | LLSA (NoAlign, r=10) | 0.618 ± 0.034 (rand $v_0$: 0.332) | 0.455 ± 0.049 (rand $v_0$: 0.146) | 0.530 ± 0.043 (rand $v_0$: 0.239) | 93,780 | 10 | 3.95% | 1.93e+15 | — | 341.2 | 901.5 |
+| **USPS** ($N=9278, d=256, k=10$) | LLSA (NoAlign, r=10) | 0.618 ± 0.034 | 0.455 ± 0.049 | 0.530 ± 0.043 | 93,780 | 10 | 3.95% | — | — | 341.2 | 901.5 |
 | **USPS** ($N=9278, d=256, k=10$) | Nyström (same rank r=10) | 0.618 ± 0.040 | 0.479 ± 0.024 | 0.560 ± 0.009 | 92,780 | 10 | 3.91% | — | — | 2.6 | 342.0 |
 | **USPS** ($N=9278, d=256, k=10$) | Nyström (full anchor a=20) | 0.680 ± 0.021 | 0.548 ± 0.031 | 0.614 ± 0.027 | 185,560 | 10 | 7.81% | — | — | 2.5 | 305.1 |
 | **USPS** ($N=9278, d=256, k=10$) | DML (c=20/node) | 0.658 ± 0.034 | 0.535 ± 0.042 | 0.622 ± 0.028 | 25,600 | 10 | 1.08% | — | — | 141.4 | 158.6 |
@@ -346,10 +347,7 @@
 ## Table 9: Same-Factor 5-Way Paired Ablation & Controlled Rank Increase (Stages 7 & 8)
 
 - **Setup (Table 9a)**: Identical per-seed local factorization and aligned factor $F$ across all 5 branches (`n_init=20`, 10 seeds × 4 public datasets = **40 paired runs**, $r = k, a = 2k, m = 5, s = 1.0$).
-- **Important Numerical Audit Note on Mean ARI Gain**:
-  - Under the **5-way fixed-$v_0$ paired protocol** (`stage7_same_factor_main_40seeds.csv` + `stage8_reviewer/whitening.csv`), the per-dataset paired ARI gains of `Full LLSA (Variant B)` over `NoAlign + LLSA-B` are: Wine `+0.383`, Breast Cancer `+0.620`, Digits `+0.523`, USPS `+0.133`, yielding a **4-dataset mean ARI gain of `+0.415`** (`+0.414504` exact, **40/40 wins**).
-  - Under the **Stage 6 random-$v_0$ protocol** (`stage6_real_datasets_refined.csv`), USPS `NoAlign` drops to `0.146` (`0.146485`), so the **USPS-only gain is `0.588 - 0.146 = +0.442`** (`+0.441105` exact), and the 4-dataset mean is **`+0.492`** (`+0.491558` exact).
-  - Please do **not** label `+0.442` as the 4-dataset mean of the 5-way fixed-$v_0$ ablation; the exact 4-dataset mean of Table 9a is **`+0.415`** (or `+0.492` under Stage 6 random $v_0$, where `+0.441`/`+0.442` is USPS alone).
+- Compute gains from paired seeds with the same initialization. See the mean and win counts below.
 - **Sources**: `results/stage7_rebuttal/stage7_same_factor_main_40seeds.csv`, `results/stage8_reviewer/whitening.csv`, `results/stage8_reviewer/controlled_rank.csv`.
 
 ### Table 9(a): Same-Factor 5-Way Paired Ablation ($r = k$, 10 Seeds per Dataset, 40 Paired Runs Total)
@@ -404,14 +402,14 @@
 ## Table 11: USPS Communication--Accuracy Pareto & Nyström Landmark Sweep ($a \in \{20, 50, 100\}$, Stage 6 / 8b)
 
 - **Setup**: USPS ($N_0 = 9,298, d = 256, k = 10, m = 5, s = 1.0$, **10 seeds** `0..9`). Zero-overlap holdout protocol: evaluation set size is $N = N_0 - a$ (`9,278` for $a=20$, `9,248` for $a=50$, `9,198` for $a=100$).
-- **Two-Way Volume Note**: `Two-Way (excl. reply)` = `Init Up (10)` + `Main Up` + `Main Down` + `mad` (matches `total_comm_with_mad` in `usps_nystrom_sweep.csv` and Fig. 6(b) `119.39k` / `158.99k` / `224.99k`); adding the `5` bandwidth-reply scalars gives `Two-Way (incl. reply)` (`119,395`, `158,995`, `224,995`).
+- Table 11 and Figure 6(b) use the last volume column, including one bandwidth reply per worker. The earlier column retains the Stage 8b convention for comparison. Same-rank Nyström timing uses Stage 6 at a=20 and Stage 8b at a=50 and 100.
 - **Sources**: `results/stage8b_tier2/usps_nystrom_sweep.csv`, `results/stage6_real_datasets_refined.csv`.
 
 | Method | Anchors $a$ | Eval Set $N$ | ACC (mean ± SD) | ARI (mean ± SD) | NMI (mean ± SD) | Main Upload | Main Download | Init Anchor $mad$ | Two-Way (excl. 5 reply) | Two-Way (incl. 5 reply) | Parallel Time (ms) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | Centralized SC (Ref.) | 20 (held out) | 9,278 | 0.702 ± 0.000 | 0.591 ± 0.001 | 0.657 ± 0.000 | 2,375,168 | 0 | 0 | 2,375,168 | 2,375,168 | 16269.0 |
 | **LLSA (Variant B, r=10)** | **20** | **9,278** | **0.700 ± 0.003** | **0.588 ± 0.003** | **0.654 ± 0.004** | **93,780** | **0** | **25,600** | **119,390** | **119,395** | 595.7 |
-| Nyström (same rank r=10, a=20) | 20 | 9,278 | 0.618 ± 0.040 | 0.479 ± 0.024 | 0.560 ± 0.009 | 92,780 | 1,000 | 25,600 | 119,390 | 119,395 | 304.4 |
+| Nyström (same rank r=10, a=20) | 20 | 9,278 | 0.618 ± 0.040 | 0.479 ± 0.024 | 0.560 ± 0.009 | 92,780 | 1,000 | 25,600 | 119,390 | 119,395 | 342.0 |
 | Nyström (same rank r=10, a=50) | 50 | 9,248 | 0.666 ± 0.041 | 0.536 ± 0.027 | 0.609 ± 0.023 | 92,480 | 2,500 | 64,000 | 158,990 | 158,995 | 304.0 |
 | Nyström (same rank r=10, a=100) | 100 | 9,198 | 0.690 ± 0.022 | 0.570 ± 0.032 | 0.639 ± 0.027 | 91,980 | 5,000 | 128,000 | 224,990 | 224,995 | 294.6 |
 | Nyström (full anchor a=20) | 20 | 9,278 | 0.680 ± 0.021 | 0.548 ± 0.031 | 0.614 ± 0.027 | 185,560 | 2,000 | 25,600 | 213,170 | 213,175 | 305.1 |
@@ -500,9 +498,6 @@ Maximum absolute RMS discrepancy versus direct distances = 8.882e-16.
 
 - **Source**: `results/stage7_rebuttal/stage7_autoswitch_per_seed.csv` (SHA-256: `51dcf009c4a67223036349a312c85ac448a10e94e0ae6ada69e28d5bb8beab35`) and `results/stage7_rebuttal/table13_timings.csv`.
 - **Alarm Condition**: $\lambda_{\max}(G) > 1.01 \lor d_{\min} \le 0$. `Savings = 100 × (1 − AutoSwitch / Always_A)` (`Speedup = Always_A / AutoSwitch`).
-- **Key Verified Headlines**:
-  - **USPS (all 10 seeds, 6/10 alarms)**: `AutoSwitch` = `2,841.9 ms` vs. `Always_A_clip` = `3,905.8 ms` → **`27.24%` runtime savings** (`72.76%` of `Always_A` time, **`1.37x` speedup**) while recovering ARI from `0.340` (`Always_B`) to `0.395` (`AutoSwitch`, vs. `0.401` `Always_A`).
-  - **Digits (all 10 seeds, 0/10 alarms)**: `AutoSwitch` = `96.3 ms` vs. `Always_A_clip` = `1,362.8 ms` → **`92.94%` runtime savings** (`7.06%` of `Always_A` time, **`14.2x` speedup**, exact `14.16x`).
 
 ### Table 14(a): All-Seed Strategy Comparison (10 Seeds per Dataset)
 

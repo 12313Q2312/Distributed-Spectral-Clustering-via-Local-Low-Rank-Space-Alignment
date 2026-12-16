@@ -1,8 +1,7 @@
 """
 Export unified English manuscript tables (Tables 3--16) from the stage archives and supplementary report.
 
-Zero hardcoded experimental numbers: every value is read directly from `results/` CSV files
-across Stages 5a--9 and formatted into clean publication-ready Markdown tables at:
+Read CSV results and format the paper tables at:
     results/paper_tables_english_sync.md
 
 Usage:
@@ -16,6 +15,11 @@ from statistics import mean, median, stdev
 
 import numpy as np
 
+
+if __package__:
+    from .paper_metrics import two_way
+else:
+    from paper_metrics import two_way
 
 ROOT = Path(__file__).resolve().parents[1]
 RES = ROOT / "results"
@@ -208,7 +212,7 @@ def build_markdown() -> str:
     lines.extend(["", "---", ""])
 
     # -----------------------------------------------------------------------
-    # Table 5: Hard Manifolds, Matrix-Free Clipping & Sign-Flip Cliff
+    # Table 5: Hard Manifolds, Matrix-Free Clipping & Sensitivity
     # -----------------------------------------------------------------------
     s5b = load_csv("stage5b_summary.csv")
     s5b_diag = load_csv("stage5b_boundary_diag.csv")
@@ -236,9 +240,11 @@ def build_markdown() -> str:
 
     lines.extend([
         "",
-        "### Table 5(b): Narrow-Kernel Sign-Flip Cliff & Axis Singular-Value Ratio $\\rho_{\\mathrm{axis}} = \\gamma_r/\\gamma_1$ (Missing-Cluster, 10 Seeds)",
+        "### Table 5(b): Narrow-Kernel Sensitivity & Axis Singular-Value Ratio $\\rho_{\\mathrm{axis}} = \\gamma_r/\\gamma_1$ (Missing-Cluster, 10 Seeds)",
         "",
-        "| Bandwidth Scale $s$ | LLSA ($r=3$) ARI | Nyström ($r=3$) ARI | Mean $\\rho_{\\mathrm{axis}}$ | Sign-Flip Count (ARI < 0.95) |",
+        "These counts measure low ARI. The weakest direction can be numerically unstable, so the counts can vary with the linear algebra backend.",
+        "",
+        "| Bandwidth Scale $s$ | LLSA ($r=3$) ARI | Nyström ($r=3$) ARI | Mean $\\rho_{\\mathrm{axis}}$ | Trials with ARI < 0.95 |",
         "| :---: | :---: | :---: | :---: | :---: |",
     ])
     for sv in (0.5, 0.3, 0.2, 0.12):
@@ -246,9 +252,9 @@ def build_markdown() -> str:
         b_ari = [float(r["ARI_B"]) for r in sub]
         n_ari = [float(r["ARI_nys3"]) for r in sub]
         sr = [float(r["sign_ratio"]) for r in sub]
-        flips = sum(1 for v in b_ari if v < 0.95)
+        failures = sum(1 for v in b_ari if v < 0.95)
         lines.append(
-            f"| `{sv:.2f}` | {fmt_msd(b_ari, 3)} | {fmt_msd(n_ari, 3)} | `{mean(sr):.2e}` | {flips}/10 |"
+            f"| `{sv:.2f}` | {fmt_msd(b_ari, 3)} | {fmt_msd(n_ari, 3)} | `{mean(sr):.2e}` | {failures}/10 |"
         )
 
     lines.extend([
@@ -408,8 +414,7 @@ def build_markdown() -> str:
         "## Table 8: Main Public Dataset Comparison (Stages 6 & 7)",
         "",
         "- **Setup**: `random` partition, $s = 1.0$, $m = 5$, $r = k$, $a = 2k$, **10 seeds** (`0..9`). Anchors are held out prior to partitioning ($N = N_0 - 2k$, strict zero overlap).",
-        "- **Key Verification (USPS, $N=9,278, d=256, k=10$)**: LLSA (Variant B, $r=10$) achieves **ACC = `0.700 ± 0.003`** (`0.700453` exact) vs. Centralized **`0.702 ± 0.000`** (`0.701692`), and **ARI = `0.588 ± 0.003`** (`0.587590`) vs. Centralized **`0.591 ± 0.001`** (`0.590866`), using only **3.95%** of centralized raw-feature upload scalars (`93,780` vs. `2,375,168`).",
-        "- **Deterministic `eigsh` ($v_0 = \\mathbf{1}$) Note on USPS NoAlign**: On Wine, Breast Cancer, and Digits ($n_i + a \\le 1000$), local eigendecomposition uses deterministic `eigh`, so Stage 6 and Stage 7 match to `< 1e-12`. On USPS ($n_i + a \\approx 1876 > 1000$), `eigsh` with fixed $v_0 = \\mathbf{1}$ (Stage 7) yields `NoAlign` ACC = `0.618 ± 0.034`, ARI = `0.455 ± 0.049`, NMI = `0.530 ± 0.043` (whereas Stage 6 random-$v_0$ `eigsh` yielded `0.332 ± 0.034` / `0.146 ± 0.036` / `0.239 ± 0.043`; LLSA aligned is completely invariant to $v_0$: `0.700` ACC, `0.588` ARI in both).",
+        "- USPS NoAlign quality comes from the fixed-initialization Stage 7 pairs. Timing comes from the input Stage 6 run. The archived Stage 6 run predates fixed initialization. See the [protocol comparison](reproduction/README.md).",
         "- **Sources**: `results/stage6_real_datasets_refined.csv`, `results/stage7_rebuttal/stage7_same_factor_main_40seeds.csv`.",
         "",
         "| Dataset ($N, d, k$) | Method | ACC (mean ± SD) | ARI (mean ± SD) | NMI (mean ± SD) | Main Upload | Init Upload | Upload vs. Cent. | $\\lambda_{\\max}(G)$ | $\\rho_{\\mathrm{plane}}$ | Max Worker (ms) | Parallel Time (ms) |",
@@ -426,17 +431,16 @@ def build_markdown() -> str:
             ari_s = f"{float(r['ARI_mean']):.3f} ± {float(r['ARI_std']):.3f}"
             nmi_s = f"{float(r['NMI_mean']):.3f} ± {float(r['NMI_std']):.3f}"
             if r["method"].startswith("LLSA(无对齐消融") and dkey == "usps":
-                # Report Stage 7 fixed v0=1 as primary, and note Stage 6 random-v0 in parentheses
-                acc_v0 = fmt_msd([x["NoAlign_LLSA_B_ACC"] for x in s7_sub], 3)
-                ari_v0 = fmt_msd([x["NoAlign_LLSA_B_ARI"] for x in s7_sub], 3)
-                nmi_v0 = fmt_msd([x["NoAlign_LLSA_B_NMI"] for x in s7_sub], 3)
-                acc_s = f"{acc_v0} (rand $v_0$: {float(r['ACC_mean']):.3f})"
-                ari_s = f"{ari_v0} (rand $v_0$: {float(r['ARI_mean']):.3f})"
-                nmi_s = f"{nmi_v0} (rand $v_0$: {float(r['NMI_mean']):.3f})"
+                acc_s, ari_s, nmi_s = (
+                    fmt_msd([x["NoAlign_LLSA_B_" + metric] for x in s7_sub], 3)
+                    for metric in ("ACC", "ARI", "NMI")
+                )
             m_up = int(float(r["main_upload_scalars"]))
             i_up = int(float(r["init_upload_scalars"]))
             pct = 100.0 * m_up / ce_up
-            lm = float(r["lam_max_mean"])
+            # A historical random-initialization diagnostic cannot describe fixed-v0 pairs.
+            skip_lm = dkey == "usps" and r["method"].startswith("LLSA(无对齐消融")
+            lm = math.nan if skip_lm else float(r["lam_max_mean"])
             lm_s = "—" if math.isnan(lm) else (f"{lm:.2e}" if lm > 99.0 else f"{lm:.4f}")
             rr = float(r["rot_ratio_mean"])
             rr_s = "—" if math.isnan(rr) else f"{rr:.3f}"
@@ -459,10 +463,7 @@ def build_markdown() -> str:
         "## Table 9: Same-Factor 5-Way Paired Ablation & Controlled Rank Increase (Stages 7 & 8)",
         "",
         "- **Setup (Table 9a)**: Identical per-seed local factorization and aligned factor $F$ across all 5 branches (`n_init=20`, 10 seeds × 4 public datasets = **40 paired runs**, $r = k, a = 2k, m = 5, s = 1.0$).",
-        "- **Important Numerical Audit Note on Mean ARI Gain**:",
-        "  - Under the **5-way fixed-$v_0$ paired protocol** (`stage7_same_factor_main_40seeds.csv` + `stage8_reviewer/whitening.csv`), the per-dataset paired ARI gains of `Full LLSA (Variant B)` over `NoAlign + LLSA-B` are: Wine `+0.383`, Breast Cancer `+0.620`, Digits `+0.523`, USPS `+0.133`, yielding a **4-dataset mean ARI gain of `+0.415`** (`+0.414504` exact, **40/40 wins**).",
-        "  - Under the **Stage 6 random-$v_0$ protocol** (`stage6_real_datasets_refined.csv`), USPS `NoAlign` drops to `0.146` (`0.146485`), so the **USPS-only gain is `0.588 - 0.146 = +0.442`** (`+0.441105` exact), and the 4-dataset mean is **`+0.492`** (`+0.491558` exact).",
-        "  - Please do **not** label `+0.442` as the 4-dataset mean of the 5-way fixed-$v_0$ ablation; the exact 4-dataset mean of Table 9a is **`+0.415`** (or `+0.492` under Stage 6 random $v_0$, where `+0.441`/`+0.442` is USPS alone).",
+        "- Compute gains from paired seeds with the same initialization. See the mean and win counts below.",
         "- **Sources**: `results/stage7_rebuttal/stage7_same_factor_main_40seeds.csv`, `results/stage8_reviewer/whitening.csv`, `results/stage8_reviewer/controlled_rank.csv`.",
         "",
         "### Table 9(a): Same-Factor 5-Way Paired Ablation ($r = k$, 10 Seeds per Dataset, 40 Paired Runs Total)",
@@ -584,7 +585,7 @@ def build_markdown() -> str:
         "## Table 11: USPS Communication--Accuracy Pareto & Nyström Landmark Sweep ($a \\in \\{20, 50, 100\\}$, Stage 6 / 8b)",
         "",
         "- **Setup**: USPS ($N_0 = 9,298, d = 256, k = 10, m = 5, s = 1.0$, **10 seeds** `0..9`). Zero-overlap holdout protocol: evaluation set size is $N = N_0 - a$ (`9,278` for $a=20$, `9,248` for $a=50$, `9,198` for $a=100$).",
-        "- **Two-Way Volume Note**: `Two-Way (excl. reply)` = `Init Up (10)` + `Main Up` + `Main Down` + `mad` (matches `total_comm_with_mad` in `usps_nystrom_sweep.csv` and Fig. 6(b) `119.39k` / `158.99k` / `224.99k`); adding the `5` bandwidth-reply scalars gives `Two-Way (incl. reply)` (`119,395`, `158,995`, `224,995`).",
+        "- Table 11 and Figure 6(b) use the last volume column, including one bandwidth reply per worker. The earlier column retains the Stage 8b convention for comparison. Same-rank Nyström timing uses Stage 6 at a=20 and Stage 8b at a=50 and 100.",
         "- **Sources**: `results/stage8b_tier2/usps_nystrom_sweep.csv`, `results/stage6_real_datasets_refined.csv`.",
         "",
         "| Method | Anchors $a$ | Eval Set $N$ | ACC (mean ± SD) | ARI (mean ± SD) | NMI (mean ± SD) | Main Upload | Main Download | Init Anchor $mad$ | Two-Way (excl. 5 reply) | Two-Way (incl. 5 reply) | Parallel Time (ms) |",
@@ -598,40 +599,47 @@ def build_markdown() -> str:
     )
     # LLSA
     llsa_mup = int(float(r_llsa_u["main_upload_scalars"]))
-    llsa_mad = 5 * 20 * 256
+    m, a, d = (int(r_llsa_u[k]) for k in ("m", "a", "d"))
+    llsa_mad = m * a * d
+    llsa_total = two_way(r_llsa_u, down=0, anchors=a)
     lines.append(
         f"| **LLSA (Variant B, r=10)** | **20** | **9,278** | **{float(r_llsa_u['ACC_mean']):.3f} ± {float(r_llsa_u['ACC_std']):.3f}** | "
         f"**{float(r_llsa_u['ARI_mean']):.3f} ± {float(r_llsa_u['ARI_std']):.3f}** | **{float(r_llsa_u['NMI_mean']):.3f} ± {float(r_llsa_u['NMI_std']):.3f}** | "
-        f"**{llsa_mup:,}** | **0** | **{llsa_mad:,}** | **{10 + llsa_mup + llsa_mad:,}** | **{15 + llsa_mup + llsa_mad:,}** | {float(r_llsa_u['t_parallel_ms']):.1f} |"
+        f"**{llsa_mup:,}** | **0** | **{llsa_mad:,}** | **{llsa_total - m:,}** | **{llsa_total:,}** | {float(r_llsa_u['t_parallel_ms']):.1f} |"
     )
     # Nystrom sweep a=20, 50, 100
     for r in sorted(nys_sw, key=lambda x: int(x["a"])):
         t_no5 = int(r["total_comm_with_mad"])
+        # The manuscript uses the main benchmark timing at a=20.
+        timing_row = (next(u for u in usps_s6 if u["method"].startswith("Nyström(同秩"))
+                      if int(r["a"]) == a else r)
         lines.append(
             f"| Nyström (same rank r=10, a={r['a']}) | {r['a']} | {int(r['N_priv']):,} | "
             f"{float(r['ACC_mean']):.3f} ± {float(r['ACC_std']):.3f} | "
             f"{float(r['ARI_mean']):.3f} ± {float(r['ARI_std']):.3f} | "
             f"{float(r['NMI_mean']):.3f} ± {float(r['NMI_std']):.3f} | "
             f"{int(r['main_upload_scalars']):,} | {int(r['main_download_scalars']):,} | "
-            f"{int(r['init_anchor_down_mad']):,} | {t_no5:,} | {t_no5 + 5:,} | {float(r['t_parallel_ms']):.1f} |"
+            f"{int(r['init_anchor_down_mad']):,} | {t_no5:,} | {two_way(r):,} | {float(timing_row['t_parallel_ms']):.1f} |"
         )
     # Nystrom full anchor a=20
     na_mup = int(float(r_na_u["main_upload_scalars"]))
-    na_mdn = 5 * 20 * 20
-    na_mad = 5 * 20 * 256
+    na_mdn = m * a * a
+    na_mad = m * a * d
+    na_total = two_way(r_na_u, down=na_mdn, anchors=a)
     lines.append(
         f"| Nyström (full anchor a=20) | 20 | 9,278 | {float(r_na_u['ACC_mean']):.3f} ± {float(r_na_u['ACC_std']):.3f} | "
         f"{float(r_na_u['ARI_mean']):.3f} ± {float(r_na_u['ARI_std']):.3f} | {float(r_na_u['NMI_mean']):.3f} ± {float(r_na_u['NMI_std']):.3f} | "
-        f"{na_mup:,} | {na_mdn:,} | {na_mad:,} | {10 + na_mup + na_mdn + na_mad:,} | {15 + na_mup + na_mdn + na_mad:,} | {float(r_na_u['t_parallel_ms']):.1f} |"
+        f"{na_mup:,} | {na_mdn:,} | {na_mad:,} | {na_total - m:,} | {na_total:,} | {float(r_na_u['t_parallel_ms']):.1f} |"
     )
     # DML c=20, 50, 80
     for c_val, r in zip((20, 50, 80), r_dml_u):
         d_mup = int(float(r["main_upload_scalars"]))
-        d_mdn = 5 * c_val
+        d_mdn = m * c_val
+        d_total = two_way(r, down=d_mdn, anchors=0)
         lines.append(
-            f"| DML (c={c_val}/node, {5*c_val} pts) | — | 9,278 | {float(r['ACC_mean']):.3f} ± {float(r['ACC_std']):.3f} | "
+            f"| DML (c={c_val}/node, {m*c_val} pts) | — | 9,278 | {float(r['ACC_mean']):.3f} ± {float(r['ACC_std']):.3f} | "
             f"{float(r['ARI_mean']):.3f} ± {float(r['ARI_std']):.3f} | {float(r['NMI_mean']):.3f} ± {float(r['NMI_std']):.3f} | "
-            f"{d_mup:,} | {d_mdn:,} | 0 | {10 + d_mup + d_mdn:,} | {15 + d_mup + d_mdn:,} | {float(r['t_parallel_ms']):.1f} |"
+            f"{d_mup:,} | {d_mdn:,} | 0 | {d_total - m:,} | {d_total:,} | {float(r['t_parallel_ms']):.1f} |"
         )
     lines.extend(["", "---", ""])
 
@@ -717,9 +725,6 @@ def build_markdown() -> str:
         "",
         f"- **Source**: `results/stage7_rebuttal/stage7_autoswitch_per_seed.csv` (SHA-256: `{t13_sha}`) and `results/stage7_rebuttal/table13_timings.csv`.",
         "- **Alarm Condition**: $\\lambda_{\\max}(G) > 1.01 \\lor d_{\\min} \\le 0$. `Savings = 100 × (1 − AutoSwitch / Always_A)` (`Speedup = Always_A / AutoSwitch`).",
-        "- **Key Verified Headlines**:",
-        "  - **USPS (all 10 seeds, 6/10 alarms)**: `AutoSwitch` = `2,841.9 ms` vs. `Always_A_clip` = `3,905.8 ms` → **`27.24%` runtime savings** (`72.76%` of `Always_A` time, **`1.37x` speedup**) while recovering ARI from `0.340` (`Always_B`) to `0.395` (`AutoSwitch`, vs. `0.401` `Always_A`).",
-        "  - **Digits (all 10 seeds, 0/10 alarms)**: `AutoSwitch` = `96.3 ms` vs. `Always_A_clip` = `1,362.8 ms` → **`92.94%` runtime savings** (`7.06%` of `Always_A` time, **`14.2x` speedup**, exact `14.16x`).",
         "",
         "### Table 14(a): All-Seed Strategy Comparison (10 Seeds per Dataset)",
         "",
@@ -826,6 +831,12 @@ def build_markdown() -> str:
 
 
 def main():
+    # Derive the subset timings from the same per-seed CSV as the table.
+    if __package__:
+        from . import export_table13
+    else:
+        import export_table13
+    export_table13.main()
     md = build_markdown()
     OUT_MD.write_text(md, encoding="utf-8")
     print(f"[Exported] {OUT_MD} ({len(md.splitlines())} lines)")
