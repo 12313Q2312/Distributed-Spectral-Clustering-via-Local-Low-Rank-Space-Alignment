@@ -1,13 +1,17 @@
-# Distributed Spectral Clustering via Local Low-Rank Space Alignment (LLSA)
+# Distributed Spectral Clustering by Aligning Low-Rank Factors of Local Kernel Matrices
 
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Reproducibility](https://img.shields.io/badge/Reproducibility-Fixed%20seeds-0072B2)](#quick-start--one-command-reproduction)
 [![Unit Tests](https://img.shields.io/badge/Unit%20Tests-Passing%20(%3C1e--12%20Precision)-success)](#unit-tests--mathematical-sanity-checks)
 
-Official reference implementation and reproducible benchmark suite for **Distributed Spectral Clustering via Local Low-Rank Space Alignment (LLSA)**.
+Local Low-Rank Factor Alignment (LLFA) is called LLSA in the historical scripts, paths and tables. Workers send one factor each after preprocessing and anchor distribution. End-to-end operation can take several exchanges. Raw private samples stay on workers. Uploaded summaries and factors carry information, and there is no formal privacy guarantee.
 
-LLSA enables $m$ distributed nodes to collaboratively perform global normalized spectral clustering in **a single communication round** **without sharing raw private feature vectors**. Each worker extracts rank-$r$ local spectral coordinates on its private shard augmented with a tiny public anchor set $A$ ($a = 2K$), uploads only low-dimensional coordinates, aligns arbitrary local orthogonal bases on the server via closed-form **Orthogonal Procrustes Alignment**, and solves global Ng–Jordan–Weiss (NJW) spectral clustering in **$O(Nr^2)$ time and $O(Nr)$ memory** via an algebraically exact dual formulation.
+## Revision experiments
+
+[Run the LLFA comparisons and tests](experiments/llfa_v6/README.md) or inspect [the archived rows](results/llfa_v6/). The primary readout remains Variant B. The new tests distinguish energy retention, reconstruction error, spectral subspace error and clustering quality. Their offline diagnostics require access to global kernel products. Optional whitening and clipping controls are identified separately.
+
+The table and figure numbers below refer to the historical benchmark release. Results using new seeds or different protocols are recorded separately.
 
 ---
 
@@ -18,8 +22,8 @@ Read the [archive and rerun comparison](results/reproduction/README.md) before c
 ## Key Highlights & Empirical Findings
 
 1. **Paired alignment benchmark**. With the same local factors and a fixed eigensolver initial vector, LLSA B improved ACC, ARI and NMI over NoAlign in all 40 dataset–seed pairs. Across the four datasets, its mean ARI gain over ordinary whitening with row normalization was 0.0031.
-2. **Exact Dual $O(Nr^2)$ Scalability (`< 1e-12` Equivalence)**: Without materializing the $N \times N$ global affinity matrix $\hat{K} = \hat{\Phi}\hat{\Phi}^\top$, the dual solver (`server_sc_dual`, Version B) matches the explicit $O(N^2)$ solver (`server_sc_explicit`, Version A unclipped) to machine precision (`max eigenvalue diff = 4.44e-16`, `subspace diff = 1.68e-15`). At $N = 10,000, m = 10$, Version B reduces server peak memory by **$97\times$** (`24.73 MB` vs. `2,400.16 MB`) and accelerates parallel wall-clock execution by **$33.4\times$** (`69.8 ms` vs. `2,333.2 ms`).
-3. **Superior Accuracy–Communication Pareto Frontier**: On **USPS** ($N_0 = 9,298, d = 256, K = 10$), LLSA uploads only **3.95%** of centralized raw-feature scalars (`93,780` vs. `2,375,168`) while matching centralized spectral clustering within `0.002` ACC (`0.700` vs. `0.702`) and `0.003` ARI (`0.588` vs. `0.591`) at **$27.3\times$ faster** parallel runtime (`0.60 s` vs. `16.27 s`). Even when Distributed Landmark/Codeword (DML) budget is scaled up to $c = 80$ codewords/node (`102,400` scalars, exceeding LLSA) or same-rank Nyström ($r = 10$) is given $5\times$ more shared landmarks ($a = 100$, `+128,000` anchor-broadcast scalars), both (`DML: ACC = 0.691, ARI = 0.561`; `Nyström a=100: ACC = 0.690, ARI = 0.570`) remain below LLSA at $a = 20$.
+2. **Exact Dual $O(Nr^2)$ Scalability (`< 1e-12` Equivalence)**: Without materializing the $N \times N$ global affinity matrix $\hat{K} = \hat{\Phi}\hat{\Phi}^\top$, the dual solver (`server_sc_dual`, Version B) matches the explicit $O(N^2)$ solver (`server_sc_explicit`, Version A unclipped) to machine precision (`max eigenvalue diff = 4.44e-16`, `subspace diff = 1.68e-15`). At $N = 10,000, m = 10$, Version B reduces server peak memory by **$97\times$** (`24.73 MB` vs. `2,400.16 MB`) and reduces simulated parallel time by **$33.4\times$** (`69.8 ms` vs. `2,333.2 ms`).
+3. **Accuracy and communication**. On USPS, LLFA reached 0.588 mean ARI and the centralized reference reached 0.591. The factor upload amounted to 3.95% of the raw feature count. Counting unicast setup and private label delivery gives 5.42%. On full MNIST, DML had higher mean ARI, lower upload and shorter simulated time. Timing measurements exclude network delays. Severe feature shift reduced agreement with labels on all four historical data sets.
 4. **Distributed standardization**. For Wine and Breast Cancer, workers upload sample counts, coordinate sums and squared sums to reproduce centralized standardization. These statistics and the uploaded factors carry information about the data. The protocol provides no formal privacy guarantee.
 5. **Numerical diagnostics**. Singular-value ratios measure anchor conditioning. The switching experiment invokes explicit clipping when the maximum eigenvalue exceeds 1.01 or a degree is nonpositive. Stage 8b separately verifies the matrix-free clipped solver against explicit clipping.
 
