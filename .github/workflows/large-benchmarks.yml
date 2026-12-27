@@ -1,0 +1,47 @@
+name: LLFA V7 Large External Benchmarks (Manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      datasets:
+        description: "Comma-separated datasets to run (seeds,usps or seeds,usps,mnist)"
+        required: false
+        default: "seeds,usps"
+
+permissions:
+  contents: read
+
+jobs:
+  large-v7:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: requirements-v7.txt
+
+      - name: Install locked V7 dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-v7.txt
+          python -m pip check
+
+      - name: Run large-v7 external dataset benchmarks
+        env:
+          OMP_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
+          MKL_NUM_THREADS: "1"
+          BLIS_NUM_THREADS: "1"
+        run: |
+          python reproduce.py --mode large-v7 --datasets "${{ inputs.datasets }}" --data-dir ../llfa-data --output ../llfa-large
+
+      - name: Upload large-v7 benchmark results
+        uses: actions/upload-artifact@v4
+        with:
+          name: llfa-large-v7-results
+          path: ../llfa-large

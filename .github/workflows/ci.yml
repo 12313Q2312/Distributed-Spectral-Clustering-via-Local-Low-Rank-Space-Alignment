@@ -1,0 +1,86 @@
+name: LLFA V7 Reproducibility & Integrity CI
+
+on:
+  push:
+    branches:
+      - main
+      - "revision/**"
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  verify-v7:
+    name: Python 3.12 (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: requirements-v7.txt
+
+      - name: Install locked V7 dependencies and check environment
+        env:
+          OMP_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
+          MKL_NUM_THREADS: "1"
+          BLIS_NUM_THREADS: "1"
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-v7.txt
+          python -m pip check
+
+      - name: Run unit, anti-leakage, and negative fault-injection tests (normal & -O)
+        env:
+          OMP_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
+          MKL_NUM_THREADS: "1"
+          BLIS_NUM_THREADS: "1"
+        run: |
+          python -m unittest discover -s tests -v
+          python -O -m unittest discover -s tests -v
+
+      - name: Run strict offline archive, schema, and formula audit (check-v7)
+        env:
+          OMP_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
+          MKL_NUM_THREADS: "1"
+          BLIS_NUM_THREADS: "1"
+        run: |
+          python reproduce.py --mode check-v7 --offline
+
+      - name: Run offline smoke calculation into disposable external directory (smoke-v7)
+        env:
+          OMP_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
+          MKL_NUM_THREADS: "1"
+          BLIS_NUM_THREADS: "1"
+        run: |
+          python reproduce.py --mode smoke-v7 --offline --output ../ci-llfa-smoke
+
+      - name: Export figures and LaTeX tables from committed V7 evidence (figures-v7)
+        env:
+          OMP_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
+          MKL_NUM_THREADS: "1"
+          BLIS_NUM_THREADS: "1"
+        run: |
+          python reproduce.py --mode figures-v7 --input results/llfa_v7 --output ../ci-llfa-figures
+
+      - name: Verify tracked working tree remains completely clean
+        run: |
+          git diff --check
+          python -c "import subprocess, sys; out = subprocess.check_output(['git', 'status', '--porcelain'], text=True).strip(); print(out); sys.exit(1 if out else 0)"

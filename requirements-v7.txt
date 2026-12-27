@@ -1,0 +1,10 @@
+# Locked & verified LLFA V7 scientific, statistical, plotting, and testing dependencies
+# Reference verification environment:
+#   Python 3.12 (CPython 3.12.15/3.12.16 on Windows-11 x86_64 & Linux x86_64)
+#   Single-thread OpenBLAS 0.3.30 (OMP/OPENBLAS/MKL/BLIS_NUM_THREADS=1)
+numpy==2.3.5
+scipy==1.17.0
+scikit-learn==1.8.0
+pandas==2.2.3
+threadpoolctl==3.6.0
+matplotlib==3.11.2
