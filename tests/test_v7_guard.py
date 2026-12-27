@@ -6,11 +6,16 @@ without touching committed files, and remains 100% active under `python -O`.
 from __future__ import annotations
 
 import csv
+import json
 from pathlib import Path
 import random
 import shutil
+import ssl
 import tempfile
 import unittest
+from unittest import mock
+
+import pandas as pd
 
 from experiments.llfa_v7.checker import (
     MANIFEST_DIR,
@@ -18,10 +23,18 @@ from experiments.llfa_v7.checker import (
     load_manifest_gz,
     verify_directory,
 )
+from experiments.llfa_v7.large_v7 import (
+    EXIT_NETWORK_OR_DOWNLOAD,
+    LargeBenchmarkError,
+    _build_verified_ssl_context,
+    run_large_v7,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 V6_RESULTS = REPO_ROOT / "results" / "llfa_v6"
+V7_RESULTS = REPO_ROOT / "results" / "llfa_v7"
 V6_MANIFEST = MANIFEST_DIR / "v6_manifest.json.gz"
+V7_MANIFEST = MANIFEST_DIR / "v7_manifest.json.gz"
 
 
 def _copy_v6(tmp_dir: Path) -> Path:
@@ -49,6 +62,7 @@ class V7AntiTamperGuardTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.manifest = load_manifest_gz(V6_MANIFEST)
+        cls.v7_manifest = load_manifest_gz(V7_MANIFEST)
 
     def test_01_pristine_archive_and_row_shuffle_invariance(self):
         """Pristine archive passes archive mode; shuffling row order passes rerun mode."""
@@ -194,6 +208,107 @@ class V7AntiTamperGuardTests(unittest.TestCase):
             with self.assertRaises(VerificationFailure) as ctx3:
                 verify_directory(d3, self.manifest, suite="v6", mode="rerun")
             self.assertIn("expected 4N+93m", "\n".join(ctx3.exception.errors))
+
+    def test_07_lanczos_placeholder_rejection(self):
+        """Injecting placeholder lanczos_w_products=0 into any V7 nuclear audit table MUST fail."""
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp) / "v7_sub"
+            d.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(V7_RESULTS / "alt_shift_randproj_120.csv", d / "alt_shift_randproj_120.csv")
+            # Pristine single-table rerun verification passes
+            ok_res = verify_directory(
+                d,
+                self.v7_manifest,
+                suite="v7",
+                mode="rerun",
+                include_files={"alt_shift_randproj_120.csv"},
+            )
+            self.assertEqual(ok_res["rows_checked"], 120)
+
+            # Mutate lanczos_w_products to placeholder 0
+            cols, rows = _read_csv(d / "alt_shift_randproj_120.csv")
+            rows[0]["lanczos_w_products"] = "0"
+            _write_csv(d / "alt_shift_randproj_120.csv", cols, rows)
+            with self.assertRaises(VerificationFailure) as ctx:
+                verify_directory(
+                    d,
+                    self.v7_manifest,
+                    suite="v7",
+                    mode="rerun",
+                    include_files={"alt_shift_randproj_120.csv"},
+                )
+            joined = "\n".join(ctx.exception.errors)
+            self.assertIn("alt_shift_randproj_120.csv", joined)
+            self.assertIn("lanczos_w_products", joined)
+
+    def test_08_large_v7_strict_ssl_and_partial_dataset_isolation(self):
+        """SSL verification stays CERT_REQUIRED, and one dataset's download failure does not block others."""
+        ssl_ctx = _build_verified_ssl_context()
+        self.assertEqual(ssl_ctx.verify_mode, ssl.CERT_REQUIRED)
+        self.assertTrue(ssl_ctx.check_hostname)
+
+        ref_seeds_df = pd.read_csv(V7_RESULTS / "large_uci_seeds_120.csv")
+        with tempfile.TemporaryDirectory() as tmp:
+            cache_dir = Path(tmp) / "cache"
+            out_dir = Path(tmp) / "large_out"
+            with (
+                mock.patch(
+                    "experiments.llfa_v7.large_v7.load_or_fetch_uci_seeds",
+                    side_effect=LargeBenchmarkError(
+                        "Simulated SSL EOF on UCI Seeds",
+                        EXIT_NETWORK_OR_DOWNLOAD,
+                        ["large_uci_seeds_120.csv"],
+                        recovery="Retry --datasets seeds",
+                    ),
+                ),
+                mock.patch(
+                    "experiments.llfa_v7.large_v7.load_or_fetch_usps",
+                    return_value=(None, None, {"source": "mock_cache", "sha256": "0" * 64}),
+                ),
+                mock.patch(
+                    "experiments.llfa_v7.large_v7._run_large_scale_dataset",
+                    return_value=pd.read_csv(V7_RESULTS / "large_usps_10seeds.csv"),
+                ),
+            ):
+                with self.assertRaises(SystemExit) as cm:
+                    run_large_v7(
+                        data_dir=cache_dir,
+                        out_dir=out_dir,
+                        repo_root=REPO_ROOT,
+                        offline=False,
+                        datasets=("seeds", "usps"),
+                    )
+                self.assertEqual(cm.exception.code, EXIT_NETWORK_OR_DOWNLOAD)
+
+            self.assertFalse((out_dir / "large_uci_seeds_120.csv").exists())
+            self.assertTrue((out_dir / "large_usps_10seeds.csv").exists())
+            rep = json.loads((out_dir / "PARTIAL_OR_FAILED_MANIFEST.json").read_text(encoding="utf-8"))
+            self.assertEqual(rep["status"], "PARTIAL_INCOMPLETE")
+            self.assertEqual(rep["completed_datasets"], ["usps"])
+            self.assertIn("seeds", rep["incomplete_datasets"])
+            self.assertEqual(rep["baseline_verification"]["rows_checked"], 120)
+            self.assertEqual(len(ref_seeds_df), 120)
+
+    def test_09_large_v7_baseline_tamper_detection(self):
+        """large-v7 baseline verification rejects any tampered ARI cell in large-scale CSVs."""
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp) / "large_check"
+            d.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(V7_RESULTS / "large_usps_10seeds.csv", d / "large_usps_10seeds.csv")
+            cols, rows = _read_csv(d / "large_usps_10seeds.csv")
+            rows[5]["ARI"] = f"{float(rows[5]['ARI']) - 0.025:.10f}"
+            _write_csv(d / "large_usps_10seeds.csv", cols, rows)
+            with self.assertRaises(VerificationFailure) as ctx:
+                verify_directory(
+                    d,
+                    self.v7_manifest,
+                    suite="v7",
+                    mode="rerun",
+                    include_files={"large_usps_10seeds.csv"},
+                )
+            joined = "\n".join(ctx.exception.errors)
+            self.assertIn("large_usps_10seeds.csv", joined)
+            self.assertIn("col=ARI", joined)
 
 
 if __name__ == "__main__":

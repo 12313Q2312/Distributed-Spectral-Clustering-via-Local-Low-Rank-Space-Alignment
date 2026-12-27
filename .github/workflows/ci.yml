@@ -32,53 +32,45 @@ jobs:
           cache: "pip"
           cache-dependency-path: requirements-v7.txt
 
-      - name: Install locked V7 dependencies and check environment
-        env:
-          OMP_NUM_THREADS: "1"
-          OPENBLAS_NUM_THREADS: "1"
-          MKL_NUM_THREADS: "1"
-          BLIS_NUM_THREADS: "1"
+      - name: Run fail-fast isolated setup script (verifies venv isolation & pip check)
+        if: runner.os != 'Windows'
         run: |
-          python -m pip install --upgrade pip
-          python -m pip install -r requirements-v7.txt
-          python -m pip check
+          bash scripts/setup_and_reproduce.sh setup-only
 
-      - name: Run unit, anti-leakage, and negative fault-injection tests (normal & -O)
-        env:
-          OMP_NUM_THREADS: "1"
-          OPENBLAS_NUM_THREADS: "1"
-          MKL_NUM_THREADS: "1"
-          BLIS_NUM_THREADS: "1"
+      - name: Run fail-fast isolated setup script on Windows (verifies venv isolation & pip check)
+        if: runner.os == 'Windows'
+        shell: pwsh
         run: |
-          python -m unittest discover -s tests -v
-          python -O -m unittest discover -s tests -v
+          .\scripts\setup_and_reproduce.ps1 -Stage setup-only
 
-      - name: Run strict offline archive, schema, and formula audit (check-v7)
+      - name: Run unit, anti-leakage, SSL/partial-run, and negative fault-injection tests (normal & -O)
+        if: runner.os != 'Windows'
         env:
           OMP_NUM_THREADS: "1"
           OPENBLAS_NUM_THREADS: "1"
           MKL_NUM_THREADS: "1"
           BLIS_NUM_THREADS: "1"
         run: |
-          python reproduce.py --mode check-v7 --offline
+          ./.venv/bin/python -m unittest discover -s tests -v
+          ./.venv/bin/python -O -m unittest discover -s tests -v
+          ./.venv/bin/python reproduce.py --mode check-v7 --offline
+          ./.venv/bin/python reproduce.py --mode smoke-v7 --offline --output ../ci-llfa-smoke
+          ./.venv/bin/python reproduce.py --mode figures-v7 --input results/llfa_v7 --output ../ci-llfa-figures
 
-      - name: Run offline smoke calculation into disposable external directory (smoke-v7)
+      - name: Run unit, anti-leakage, SSL/partial-run, and negative fault-injection tests on Windows (normal & -O)
+        if: runner.os == 'Windows'
+        shell: pwsh
         env:
           OMP_NUM_THREADS: "1"
           OPENBLAS_NUM_THREADS: "1"
           MKL_NUM_THREADS: "1"
           BLIS_NUM_THREADS: "1"
         run: |
-          python reproduce.py --mode smoke-v7 --offline --output ../ci-llfa-smoke
-
-      - name: Export figures and LaTeX tables from committed V7 evidence (figures-v7)
-        env:
-          OMP_NUM_THREADS: "1"
-          OPENBLAS_NUM_THREADS: "1"
-          MKL_NUM_THREADS: "1"
-          BLIS_NUM_THREADS: "1"
-        run: |
-          python reproduce.py --mode figures-v7 --input results/llfa_v7 --output ../ci-llfa-figures
+          .\.venv\Scripts\python.exe -m unittest discover -s tests -v
+          .\.venv\Scripts\python.exe -O -m unittest discover -s tests -v
+          .\.venv\Scripts\python.exe reproduce.py --mode check-v7 --offline
+          .\.venv\Scripts\python.exe reproduce.py --mode smoke-v7 --offline --output ..\ci-llfa-smoke
+          .\.venv\Scripts\python.exe reproduce.py --mode figures-v7 --input results/llfa_v7 --output ..\ci-llfa-figures
 
       - name: Verify tracked working tree remains completely clean
         run: |

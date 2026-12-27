@@ -290,8 +290,10 @@ def _check_v7_formulas(tables: dict[str, dict[str, tuple[dict[str, str], dict[st
         "Iris": (144, 4, 3, 5, 6),
     }
 
-    if "confirmatory_480.csv" in tables:
-        tbl = tables["confirmatory_480.csv"]
+    for audit_tbl in ("dev_240_audit.csv", "confirmatory_480.csv", "alt_shift_randproj_120.csv"):
+        if audit_tbl not in tables:
+            continue
+        tbl = tables[audit_tbl]
         for pk, (raw, num) in tbl.items():
             ds = raw["dataset"]
             N, p, k, m, a = ds_dims[ds]
@@ -303,31 +305,43 @@ def _check_v7_formulas(tables: dict[str, dict[str, tuple[dict[str, str], dict[st
             nuc_pre = num.get("nuc_pre", 0.0)
             nuc_post = num.get("nuc_post", 0.0)
             if nuc_post > nuc_pre + 1.0e-8:
-                errors.append(_fmt_err("confirmatory_480.csv", pk, "nuc_post", nuc_post, f"exceeds nuc_pre={nuc_pre}"))
+                errors.append(_fmt_err(audit_tbl, pk, "nuc_post", nuc_post, f"exceeds nuc_pre={nuc_pre}"))
             if abs((nuc_base - nuc_pre) - (pen - gx)) > 1.0e-7:
-                errors.append(_fmt_err("confirmatory_480.csv", pk, "nuc_llfa", nuc_base, "Proposition 2 identity violated"))
+                errors.append(_fmt_err(audit_tbl, pk, "nuc_llfa", nuc_base, "Proposition 2 identity violated"))
             if abs((nuc_base - nuc_post) - (pen - gpost)) > 1.0e-7:
-                errors.append(_fmt_err("confirmatory_480.csv", pk, "nuc_llfa", nuc_base, "Post nuclear identity violated"))
+                errors.append(_fmt_err(audit_tbl, pk, "nuc_llfa", nuc_base, "Post nuclear identity violated"))
 
             # Bracket & strict abstention vs Pre (GX) and vs Post (Gpost)
             lo1, hi1 = num.get("lo1", 0.0), num.get("hi1", 0.0)
             lo2, hi2 = num.get("lo2", 0.0), num.get("hi2", 0.0)
             if not (0.0 - 1.0e-9 <= lo1 <= lo2 + 1.0e-8 and lo2 <= pen + 1.0e-7 and pen <= hi2 + 1.0e-7 and hi2 <= hi1 + 1.0e-8):
-                errors.append(_fmt_err("confirmatory_480.csv", pk, "lo2/hi2", (lo1, lo2, pen, hi2, hi1), "Theorem 3 nested bracket violated"))
+                errors.append(_fmt_err(audit_tbl, pk, "lo2/hi2", (lo1, lo2, pen, hi2, hi1), "Theorem 3 nested bracket violated"))
             exp_v_pre = int(hi2 < gx - 1.0e-7) - int(lo2 > gx + 1.0e-7)
             exp_v_post = int(hi2 < gpost - 1.0e-7) - int(lo2 > gpost + 1.0e-7)
             if int(round(num.get("verdict_pre", 99))) != exp_v_pre:
-                errors.append(_fmt_err("confirmatory_480.csv", pk, "verdict_pre", num.get("verdict_pre"), f"expected {exp_v_pre}"))
+                errors.append(_fmt_err(audit_tbl, pk, "verdict_pre", num.get("verdict_pre"), f"expected {exp_v_pre}"))
             if int(round(num.get("verdict_post", 99))) != exp_v_post:
-                errors.append(_fmt_err("confirmatory_480.csv", pk, "verdict_post", num.get("verdict_post"), f"expected {exp_v_post}"))
+                errors.append(_fmt_err(audit_tbl, pk, "verdict_post", num.get("verdict_post"), f"expected {exp_v_post}"))
+
+            # Reject fake/placeholder Krylov or Lanczos matvec counts (must execute genuine W-products >= k)
+            kry_mv = int(round(num.get("krylov_w_products", -1)))
+            lan_mv = int(round(num.get("lanczos_w_products", -1)))
+            if kry_mv < k:
+                errors.append(_fmt_err(audit_tbl, pk, "krylov_w_products", kry_mv, f"expected >= k={k} genuine Krylov W-products"))
+            if lan_mv < k:
+                errors.append(_fmt_err(audit_tbl, pk, "lanczos_w_products", lan_mv, f"placeholder or invalid Lanczos W-products (expected >= k={k})"))
+            lan_p = num.get("lanczos_P", float("nan"))
+            lan_err = num.get("lanczos_abs_err", float("nan"))
+            if abs(abs(lan_p - pen) - lan_err) > 1.0e-9:
+                errors.append(_fmt_err(audit_tbl, pk, "lanczos_abs_err", lan_err, "lanczos_abs_err != |lanczos_P - P|"))
 
             # Alarm & triggered readouts
             exp_alarm = int(num.get("min_degree", 1.0) <= 0.0 or num.get("lmax", 0.0) > 1.01)
             if int(round(num.get("alarm_orig", -1))) != exp_alarm:
-                errors.append(_fmt_err("confirmatory_480.csv", pk, "alarm_orig", num.get("alarm_orig"), "alarm formula mismatch"))
+                errors.append(_fmt_err(audit_tbl, pk, "alarm_orig", num.get("alarm_orig"), "alarm formula mismatch"))
             exp_tw = num.get("llfa_whiten_ari", 0.0) if exp_alarm else num.get("llfa_ari", 0.0)
             if abs(num.get("llfa_trig_whiten_ari", 0.0) - exp_tw) > 1.0e-11:
-                errors.append(_fmt_err("confirmatory_480.csv", pk, "llfa_trig_whiten_ari", num.get("llfa_trig_whiten_ari"), "triggered whiten mismatch"))
+                errors.append(_fmt_err(audit_tbl, pk, "llfa_trig_whiten_ari", num.get("llfa_trig_whiten_ari"), "triggered whiten mismatch"))
 
             # Communication ceiling
             exp_cap = (N + m * a) * k + m * a * p
@@ -336,18 +350,18 @@ def _check_v7_formulas(tables: dict[str, dict[str, tuple[dict[str, str], dict[st
             exp_post_slots = N * k + m * (b * p + b * (b + 1) // 2 + b * k)
             exp_dml_slots = m * c * (p + 1)
             if int(round(num.get("B0_slots", -1))) != exp_cap:
-                errors.append(_fmt_err("confirmatory_480.csv", pk, "B0_slots", num.get("B0_slots"), f"expected {exp_cap}"))
+                errors.append(_fmt_err(audit_tbl, pk, "B0_slots", num.get("B0_slots"), f"expected {exp_cap}"))
             if int(round(num.get("capped_post_slots", -1))) != exp_post_slots or exp_post_slots > exp_cap:
-                errors.append(_fmt_err("confirmatory_480.csv", pk, "capped_post_slots", num.get("capped_post_slots"), "invalid capped_post_slots"))
+                errors.append(_fmt_err(audit_tbl, pk, "capped_post_slots", num.get("capped_post_slots"), "invalid capped_post_slots"))
             if int(round(num.get("dml_slots", -1))) != exp_dml_slots or exp_dml_slots > exp_cap:
-                errors.append(_fmt_err("confirmatory_480.csv", pk, "dml_slots", num.get("dml_slots"), "invalid dml_slots"))
+                errors.append(_fmt_err(audit_tbl, pk, "dml_slots", num.get("dml_slots"), "invalid dml_slots"))
 
             # Frozen bandwidth check across modes
             if raw["mode"] == "fixed":
                 rnd_pk = f"{ds}|random|{raw['seed']}"
                 if rnd_pk in tbl:
                     if abs(num.get("sigma", 0.0) - tbl[rnd_pk][1].get("sigma", -1.0)) > 1.0e-11:
-                        errors.append(_fmt_err("confirmatory_480.csv", pk, "sigma", num.get("sigma"), "fixed bandwidth != matching random bandwidth"))
+                        errors.append(_fmt_err(audit_tbl, pk, "sigma", num.get("sigma"), "fixed bandwidth != matching random bandwidth"))
 
 
 def verify_directory(

@@ -511,7 +511,17 @@ def _evaluate_paired_trial(ds_name: str, data, seed: int, mode: str, include_lan
     Gpost = tr_llfa - tr_post
 
     bstats = bracket_with_stats(F, W, levels=2)
-    lanc = lanczos_excess_audit(F, W) if include_lanczos else {"P_lanczos": P_pen, "w_products": 0, "ms": 1.0e-4}
+    if include_lanczos:
+        lanc = lanczos_excess_audit(F, W)
+        lanc_p = lanc["P_lanczos"]
+        lanc_err = abs(lanc_p - P_pen)
+        lanc_mv = lanc["w_products"]
+        lanc_ms = lanc["ms"]
+    else:
+        lanc_p = float("nan")
+        lanc_err = float("nan")
+        lanc_mv = -1
+        lanc_ms = float("nan")
 
     return {
         "dataset": ds_name,
@@ -536,10 +546,10 @@ def _evaluate_paired_trial(ds_name: str, data, seed: int, mode: str, include_lan
         "krylov_trial_dim2": bstats[1]["trial_dim"],
         "krylov_w_products": bstats[1]["w_products"],
         "krylov_ms": bstats[1]["ms"],
-        "lanczos_P": lanc["P_lanczos"],
-        "lanczos_abs_err": abs(lanc["P_lanczos"] - P_pen),
-        "lanczos_w_products": lanc["w_products"],
-        "lanczos_ms": lanc["ms"],
+        "lanczos_P": lanc_p,
+        "lanczos_abs_err": lanc_err,
+        "lanczos_w_products": lanc_mv,
+        "lanczos_ms": lanc_ms,
         "central_gap": central_gap,
         "llfa_sin": llfa_sin,
         "cond_ref_sin": cond_sin,
@@ -1088,7 +1098,7 @@ def run_paper_v7(out_dir: Path, repo_root: Path, offline: bool = True) -> dict:
         rp_rows = []
         for ds_name, ds in datasets:
             for seed in range(200, 230):
-                rp_rows.append(_evaluate_paired_trial(ds_name, ds, seed, "randproj_shift", include_lanczos=False))
+                rp_rows.append(_evaluate_paired_trial(ds_name, ds, seed, "randproj_shift", include_lanczos=True))
         df_rp = pd.DataFrame(rp_rows)
         outputs_meta["alt_shift_randproj_120.csv"] = {
             "rows": len(df_rp),

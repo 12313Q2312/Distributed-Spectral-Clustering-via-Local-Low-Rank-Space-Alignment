@@ -21,55 +21,56 @@ All commands below run from the repository source tree in a clean **Python 3.12*
 ### Linux / macOS (`bash`)
 
 ```bash
+set -euo pipefail
 git clone -b revision/llfa-v7-repro https://github.com/12313Q2312/Distributed-Spectral-Clustering-via-Local-Low-Rank-Space-Alignment.git LLFA-V7
 cd LLFA-V7
 
-python3.12 -m venv .venv
-source .venv/bin/activate
+# Option A: One-command fail-fast isolated setup + verification (auto-detects Python 3.12 or 3.10..3.14; never modifies global Python)
+bash scripts/setup_and_reproduce.sh check    # or: setup-only | paper | large | all
+
+# Option B: Step-by-step explicit commands inside isolated .venv
+bash scripts/setup_and_reproduce.sh setup-only
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 BLIS_NUM_THREADS=1
 
-python -m pip install --upgrade pip
-python -m pip install -r requirements-v7.txt
-python -m pip check
-
 # 1. Strict offline archive audit, unit tests, anti-leakage & fault-injection guards (~5s; NOT a benchmark rerun)
-python reproduce.py --mode check-v7 --offline
+./.venv/bin/python reproduce.py --mode check-v7 --offline
 
 # 2. Fast offline end-to-end smoke computation + diagnostic vector PDF (~5s)
-python reproduce.py --mode smoke-v7 --offline --output ../llfa-smoke
+./.venv/bin/python reproduce.py --mode smoke-v7 --offline --output ../llfa-smoke
 
-# 3. Full offline recomputation of all built-in V7 paper tables from raw features (~4 min)
-python reproduce.py --mode paper-v7 --offline --output ../llfa-paper
+# 3. Full offline recomputation of all built-in V7 paper tables from raw features + baseline audit (~4-15 min)
+./.venv/bin/python reproduce.py --mode paper-v7 --offline --output ../llfa-paper
 
 # 4. Rebuild V7 publication vector figures (fig1..fig4.pdf) & manifest strictly from ../llfa-paper (~5s)
-python reproduce.py --mode figures-v7 --input ../llfa-paper --output ../llfa-figures
+./.venv/bin/python reproduce.py --mode figures-v7 --input ../llfa-paper --output ../llfa-figures
 
-# 5. External & large-scale benchmarks (downloads & caches UCI Seeds, USPS, and full 70k MNIST on first run)
-python reproduce.py --mode large-v7 --data-dir ../llfa-data --output ../llfa-large
+# 5. External & large-scale benchmarks (caches UCI Seeds, USPS, and full 70k MNIST with strict TLS & baseline audit)
+./.venv/bin/python reproduce.py --mode large-v7 --data-dir ../llfa-data --output ../llfa-large
 ```
 
 ### Windows (`PowerShell`)
 
 ```powershell
+$ErrorActionPreference = "Stop"
 git clone -b revision/llfa-v7-repro https://github.com/12313Q2312/Distributed-Spectral-Clustering-via-Local-Low-Rank-Space-Alignment.git LLFA-V7
-Set-Location LLFA-V7
+Set-Location .\LLFA-V7
 
-py -3.12 -m venv .venv
-.\.venv\Scripts\Activate.ps1
+# Option A: One-command fail-fast isolated setup + verification (auto-detects Python 3.12 / uv / 3.10..3.14; NEVER touches global Python)
+powershell -ExecutionPolicy Bypass -File .\scripts\setup_and_reproduce.ps1 -Stage check   # or: setup-only | paper | large | all
+
+# Option B: Step-by-step explicit commands using the isolated .venv interpreter directly
+powershell -ExecutionPolicy Bypass -File .\scripts\setup_and_reproduce.ps1 -Stage setup-only
+if (-not (Test-Path .\.venv\Scripts\python.exe)) { throw "Virtualenv missing; aborting to protect global Python." }
 $env:OMP_NUM_THREADS = "1"
 $env:OPENBLAS_NUM_THREADS = "1"
 $env:MKL_NUM_THREADS = "1"
 $env:BLIS_NUM_THREADS = "1"
 
-python -m pip install --upgrade pip
-python -m pip install -r requirements-v7.txt
-python -m pip check
-
-python reproduce.py --mode check-v7 --offline
-python reproduce.py --mode smoke-v7 --offline --output ..\llfa-smoke
-python reproduce.py --mode paper-v7 --offline --output ..\llfa-paper
-python reproduce.py --mode figures-v7 --input ..\llfa-paper --output ..\llfa-figures
-python reproduce.py --mode large-v7 --data-dir ..\llfa-data --output ..\llfa-large
+.\.venv\Scripts\python.exe reproduce.py --mode check-v7 --offline
+.\.venv\Scripts\python.exe reproduce.py --mode smoke-v7 --offline --output ..\llfa-smoke
+.\.venv\Scripts\python.exe reproduce.py --mode paper-v7 --offline --output ..\llfa-paper
+.\.venv\Scripts\python.exe reproduce.py --mode figures-v7 --input ..\llfa-paper --output ..\llfa-figures
+.\.venv\Scripts\python.exe reproduce.py --mode large-v7 --data-dir ..\llfa-data --output ..\llfa-large
 ```
 
 ---
@@ -82,7 +83,7 @@ python reproduce.py --mode large-v7 --data-dir ..\llfa-data --output ..\llfa-lar
 | `smoke-v7 --offline` | **Forbidden** | Computes a fresh 6-trial miniature benchmark (`Wine`, 3 seeds × 2 regimes) across LLFA, Conditioned-Ref, GPA Consensus, Pre, Post, DML, and Centralized, exporting CSVs + `smoke_diagnostic.pdf`. | ~5 s / < 250 MB / < 1 MB |
 | `paper-v7 --offline` | **Forbidden** | Recomputes from raw built-in features and analytic formulas all 9 offline V7 CSV tables: `theory_examples.csv`, `dev_240_audit.csv`, `confirmatory_480.csv` (seeds `200..229`), `alt_shift_randproj_120.csv`, `paired_bootstrap_v7.csv` (50,000 resamples), `wdbc_bandwidth_interp.csv`, `iris_ref_kmeans_sensitivity.csv`, `anchor_and_rank_sweep.csv`, and `timing_and_ondemand_grid.csv`. | ~3–5 min / < 400 MB / ~2 MB |
 | `figures-v7` | None | Reads **only** from `--input` (never falls back to another directory), validates point counts and aggregate values, and writes `fig1.pdf`–`fig4.pdf`, `paper_tables_v7.md`, and `results_manifest_offline.csv`. | ~5 s / < 250 MB / ~1 MB |
-| `large-v7` | Online on first cache fill; `--offline` supported once cached | Runs unseen confirmatory benchmarks on external datasets cached atomically in `--data-dir` with SHA-256 verification: **UCI Seeds** ($N_0=210$, 120 trials), **USPS** ($N_0=9{,}298$, 10 seeds with exact centralized target), and **full MNIST** ($N_0=70{,}000, m=20, a=20$, 3 seeds; never silently downsampled). Exits with explicit recovery codes (`21` download/offline miss, `22` corrupt cache, `23` OOM). | ~3–6 min (excl. download) / ~1.5 GB (USPS centralized) & ~350 MB (MNIST distributed) / ~18 MB cache |
+| `large-v7` | Online on first cache fill (strict TLS verification across multi-mirrors); `--offline` supported once cached | Runs unseen confirmatory benchmarks on external datasets cached atomically in `--data-dir`: **UCI Seeds** ($N_0=210$, 120 trials), **USPS** ($N_0=9{,}298$, 10 seeds with exact centralized target), and **full MNIST** ($N_0=70{,}000, m=20, a=20$, 3 seeds; never silently downsampled). Isolates per-dataset failures (`--datasets seeds,usps,mnist`), records incomplete items in `PARTIAL_OR_FAILED_MANIFEST.json`, and verifies every recomputed CSV cell-by-cell against `v7_manifest.json.gz` (exit codes: `21` download/offline miss, `22` corrupt cache, `23` OOM, `24` baseline mismatch). | ~3–6 min (excl. download) / ~1.5 GB (USPS centralized) & ~350 MB (MNIST distributed) / ~35 MB cache |
 
 ### Environment Support Matrix
 
@@ -114,6 +115,9 @@ python reproduce.py --mode large-v7 --data-dir ..\llfa-data --output ..\llfa-lar
 ├── .github/workflows/
 │   ├── ci.yml                                 # Push & PR CI on Ubuntu + Windows (Python 3.12, offline checks, fault injection)
 │   └── large-benchmarks.yml                   # Manual workflow_dispatch runner for external datasets (Seeds, USPS, MNIST)
+├── scripts/
+│   ├── setup_and_reproduce.ps1                # Fail-fast Windows one-click venv setup & reproduction runner
+│   └── setup_and_reproduce.sh                 # Fail-fast Linux/macOS one-click venv setup & reproduction runner
 ├── src/
 │   ├── v7_align.py                            # V7 label-free reference conditioning, Generalized Procrustes (GPA) & diagnostics
 │   ├── proposed.py                            # Core local factorization, Procrustes alignment, dual O(Nr^2) & matrix-free clipped solvers
