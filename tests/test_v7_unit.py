@@ -123,6 +123,7 @@ class V7MathematicalAndSystemsTests(unittest.TestCase):
         U_true = U_true[:, ::-1]
 
         angles = []
+        sines = []
         for sign in (+1, -1):
             v = (x + sign * y) / np.linalg.norm(x + sign * y)
             eps = 1.0e-3
@@ -142,9 +143,15 @@ class V7MathematicalAndSystemsTests(unittest.TestCase):
             U_est, deg_est, lmax_est, _ = _dual_solve(res["F"], 2)
             self.assertGreater(float(deg_est.min()), 3.0)
             self.assertLessEqual(lmax_est, 1.01)
-            angles.append(math.degrees(subspace_angles(U_true, U_est)[0]))
-        self.assertLess(angles[0], 1.0e-8)
-        self.assertGreater(angles[1], 89.999999)
+            theta = float(subspace_angles(U_true, U_est)[0])
+            sines.append(math.sin(theta))
+            angles.append(math.degrees(theta))
+        # Near 90 deg (sin=1), arcsin(1 - eps_mach) has O(sqrt(eps_mach)) ~ 1.2e-6 deg sensitivity across FMA CPUs;
+        # check sin(theta) to 1e-12 directly alongside angle bounds tolerant to IEEE-754 FMA rounding.
+        self.assertLess(sines[0], 1.0e-12)
+        self.assertGreater(sines[1], 1.0 - 1.0e-12)
+        self.assertLess(angles[0], 1.0e-4)
+        self.assertGreater(angles[1], 89.9999)
 
         # Zero anchor factor safety (no ZeroDivisionError or NaN)
         P_zero = [np.ones((5, 2)), np.ones((5, 2))]
