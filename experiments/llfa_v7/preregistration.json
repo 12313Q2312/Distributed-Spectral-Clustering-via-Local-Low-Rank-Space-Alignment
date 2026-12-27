@@ -1,0 +1,60 @@
+{
+  "preregistration_version": "1.0.0",
+  "locked_before_confirmatory_run": true,
+  "baseline_commit": "1051565570fcae8afdb9b2bf5575a115d0d1b5f8",
+  "scientific_hypotheses": [
+    "H1_post_dominance: Under shared anchors, bandwidth, and rank r, Post-extension Nystrom never exceeds Pre-extension Nystrom in unnormalized nuclear-norm error, and can achieve strictly smaller nuclear error than LLFA even when anchor cross-products are well-conditioned.",
+    "H2_stability_and_reference: Orthogonal alignment sensitivity is controlled inversely by cross-product minimum singular values sigma_min(H_i^T H_b); Generalized Procrustes consensus (LLFA-GPA) removes arbitrary worker-index tie sensitivity at zero extra communication, improving subspace stability on tied/moderate shifts, but cannot recover cross-worker directions already discarded by local rank-r truncation.",
+    "H3_readout_vs_trigger: On moderate shifts with negative raw degrees, replacing dual normalized readout B with left-singular whitening at r=k accounts for most of the accuracy recovery; the primary value of alarm triggering is avoiding unconditional fallback changes or O(N^2 r) clipping overhead on well-behaved graphs, rather than outperforming unconditional whitening on accuracy.",
+    "H4_diagnostic_limits: Incorporating cross-product conditioning (gamma_norm_min < 0.015) and anchor alignment residual (anchor_rel_residual > 0.20) flags near-singular and shifted silent failures missed by degree/eigenvalue alarms alone, yet no label-free single-round rule guarantees spectral recovery across indistinguishable cross-block geometries."
+  ],
+  "datasets_and_seed_splits": {
+    "development_seen_only": {
+      "datasets": ["Wine", "WDBC", "Digits", "Iris"],
+      "exploratory_seeds": [0, 9],
+      "validation_v6_seeds": [100, 119],
+      "timing_calibration_v6_seeds": [40, 44]
+    },
+    "confirmatory_unseen_offline": {
+      "datasets": ["Wine", "WDBC", "Digits", "Iris"],
+      "confirmatory_seeds": [200, 229],
+      "regimes": ["random", "moderate", "shift", "fixed"],
+      "total_paired_trials": 480,
+      "alt_shift_mechanism": "random_unit_vector_projection_plus_0.35_gaussian_noise",
+      "alt_shift_trials": 120,
+      "timing_calibration_v7_seeds": [240, 244]
+    },
+    "confirmatory_unseen_external_large": {
+      "uci_seeds": {"seeds": [200, 229], "regimes": ["random", "moderate", "shift", "fixed"], "trials": 120},
+      "usps": {"seeds": [200, 209], "regime": "random", "trials": 10},
+      "mnist_784": {"seeds": [200, 202], "regime": "random", "trials": 3}
+    }
+  },
+  "primary_method_selection_rule": {
+    "candidate_evaluated_on_dev": "LLFA-GPA (Generalized Procrustes consensus, weights w_i = n_i / N, initialized from conditioned reference, max_iter=50, rel_tol=1e-10, zero extra communication)",
+    "promotion_thresholds_on_dev_100_119": {
+      "min_random_ari_delta": -0.005,
+      "max_random_sin_delta": 0.005,
+      "min_shifted_mean_ari_gain_to_replace_primary": 0.015,
+      "max_serial_time_overhead_ratio": 0.15,
+      "extra_communication_scalars_allowed": 0
+    },
+    "dev_outcome": {
+      "random_ari_delta": -0.0003,
+      "random_sin_delta": -0.0035,
+      "moderate_ari_gain": 0.0137,
+      "shift_ari_gain": 0.0087,
+      "fixed_ari_gain": 0.0078,
+      "decision": "RETAIN_FROZEN_LLFA_B_AS_PRIMARY_AND_REPORT_GPA_AND_CONDREF_AS_LOCKED_CONTROLS",
+      "rationale": "LLFA-GPA converged on 320/320 dev trials (median 8 iterations), eliminated worker-index tie dependence, and improved mean subspace sine across all four regimes, but mean ARI gains under shift (+0.0078 to +0.0137) stayed below the preregistered +0.015 replacement threshold because severe shift on WDBC/Iris is dominated by pre-alignment subspace loss rather than reference selection alone."
+    }
+  },
+  "frozen_diagnostic_thresholds": {
+    "orig_alarm": "min_degree <= 0.0 or lmax > 1.01",
+    "ext_alarm": "min_degree <= 0.0 or lmax > 1.01 or gamma_norm_min < 0.015 or anchor_rel_residual > 0.20",
+    "offline_bracket_margin": 1.0e-7,
+    "bootstrap_resamples": 50000,
+    "bootstrap_rng_seed": 20261227,
+    "tie_tolerance": 1.0e-12
+  }
+}

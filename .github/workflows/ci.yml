@@ -1,0 +1,78 @@
+name: LLFA V7 Reproducibility & Integrity CI
+
+on:
+  push:
+    branches:
+      - main
+      - "revision/**"
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  verify-v7:
+    name: Python 3.12 (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: requirements-v7.txt
+
+      - name: Run fail-fast isolated setup script (verifies venv isolation & pip check)
+        if: runner.os != 'Windows'
+        run: |
+          bash scripts/setup_and_reproduce.sh setup-only
+
+      - name: Run fail-fast isolated setup script on Windows (verifies venv isolation & pip check)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          .\scripts\setup_and_reproduce.ps1 -Stage setup-only
+
+      - name: Run unit, anti-leakage, SSL/partial-run, and negative fault-injection tests (normal & -O)
+        if: runner.os != 'Windows'
+        env:
+          OMP_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
+          MKL_NUM_THREADS: "1"
+          BLIS_NUM_THREADS: "1"
+        run: |
+          ./.venv/bin/python -m unittest discover -s tests -v
+          ./.venv/bin/python -O -m unittest discover -s tests -v
+          ./.venv/bin/python reproduce.py --mode check-v7 --offline
+          ./.venv/bin/python reproduce.py --mode smoke-v7 --offline --output ../ci-llfa-smoke
+          ./.venv/bin/python reproduce.py --mode figures-v7 --input results/llfa_v7 --output ../ci-llfa-figures
+
+      - name: Run unit, anti-leakage, SSL/partial-run, and negative fault-injection tests on Windows (normal & -O)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          OMP_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
+          MKL_NUM_THREADS: "1"
+          BLIS_NUM_THREADS: "1"
+        run: |
+          .\.venv\Scripts\python.exe -m unittest discover -s tests -v
+          .\.venv\Scripts\python.exe -O -m unittest discover -s tests -v
+          .\.venv\Scripts\python.exe reproduce.py --mode check-v7 --offline
+          .\.venv\Scripts\python.exe reproduce.py --mode smoke-v7 --offline --output ..\ci-llfa-smoke
+          .\.venv\Scripts\python.exe reproduce.py --mode figures-v7 --input results/llfa_v7 --output ..\ci-llfa-figures
+
+      - name: Verify tracked working tree remains completely clean
+        run: |
+          git diff --check
+          python -c "import subprocess, sys; out = subprocess.check_output(['git', 'status', '--porcelain'], text=True).strip(); print(out); sys.exit(1 if out else 0)"

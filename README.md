@@ -1,51 +1,110 @@
-# Distributed Spectral Clustering via Local Low-Rank Space Alignment (LLSA)
+# Distributed Spectral Clustering by Aligning Low-Rank Factors of Local Kernel Matrices
 
-[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![CI](https://github.com/12313Q2312/Distributed-Spectral-Clustering-via-Local-Low-Rank-Space-Alignment/actions/workflows/ci.yml/badge.svg)](https://github.com/12313Q2312/Distributed-Spectral-Clustering-via-Local-Low-Rank-Space-Alignment/actions/workflows/ci.yml)
+[![Python 3.12 Verified](https://img.shields.io/badge/Python-3.12%20(verified)-3776AB?logo=python&logoColor=white)](requirements-v7.txt)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![Reproducibility](https://img.shields.io/badge/Reproducibility-Fixed%20seeds-0072B2)](#quick-start--one-command-reproduction)
-[![Unit Tests](https://img.shields.io/badge/Unit%20Tests-Passing%20(%3C1e--12%20Precision)-success)](#unit-tests--mathematical-sanity-checks)
 
-Official reference implementation and reproducible benchmark suite for **Distributed Spectral Clustering via Local Low-Rank Space Alignment (LLSA)**.
+Official reproducible code, mathematical verification, and benchmark evidence for **Local Low-Rank Factor Alignment (LLFA)** (named **LLSA** in historical repository paths and commits).
 
-LLSA enables $m$ distributed nodes to collaboratively perform global normalized spectral clustering in **a single communication round** **without sharing raw private feature vectors**. Each worker extracts rank-$r$ local spectral coordinates on its private shard augmented with a tiny public anchor set $A$ ($a = 2K$), uploads only low-dimensional coordinates, aligns arbitrary local orthogonal bases on the server via closed-form **Orthogonal Procrustes Alignment**, and solves global Ng–Jordan–Weiss (NJW) spectral clustering in **$O(Nr^2)$ time and $O(Nr)$ memory** via an algebraically exact dual formulation.
-
----
-
-## Reproduction notes
-
-Read the [archive and rerun comparison](results/reproduction/README.md) before comparing numbers across machines. It documents the narrow-kernel sensitivity in Figure 2, the [fixed-initialization Stage 6 rerun](results/reproduction/stage6_fixed_v0.csv), the initial-vector change for USPS NoAlign, and the sources of the timings in Tables 11 and 14. Original measurements are retained. Run experiments in a separate checkout to keep those files intact.
-
-## Key Highlights & Empirical Findings
-
-1. **Paired alignment benchmark**. With the same local factors and a fixed eigensolver initial vector, LLSA B improved ACC, ARI and NMI over NoAlign in all 40 dataset–seed pairs. Across the four datasets, its mean ARI gain over ordinary whitening with row normalization was 0.0031.
-2. **Exact Dual $O(Nr^2)$ Scalability (`< 1e-12` Equivalence)**: Without materializing the $N \times N$ global affinity matrix $\hat{K} = \hat{\Phi}\hat{\Phi}^\top$, the dual solver (`server_sc_dual`, Version B) matches the explicit $O(N^2)$ solver (`server_sc_explicit`, Version A unclipped) to machine precision (`max eigenvalue diff = 4.44e-16`, `subspace diff = 1.68e-15`). At $N = 10,000, m = 10$, Version B reduces server peak memory by **$97\times$** (`24.73 MB` vs. `2,400.16 MB`) and accelerates parallel wall-clock execution by **$33.4\times$** (`69.8 ms` vs. `2,333.2 ms`).
-3. **Superior Accuracy–Communication Pareto Frontier**: On **USPS** ($N_0 = 9,298, d = 256, K = 10$), LLSA uploads only **3.95%** of centralized raw-feature scalars (`93,780` vs. `2,375,168`) while matching centralized spectral clustering within `0.002` ACC (`0.700` vs. `0.702`) and `0.003` ARI (`0.588` vs. `0.591`) at **$27.3\times$ faster** parallel runtime (`0.60 s` vs. `16.27 s`). Even when Distributed Landmark/Codeword (DML) budget is scaled up to $c = 80$ codewords/node (`102,400` scalars, exceeding LLSA) or same-rank Nyström ($r = 10$) is given $5\times$ more shared landmarks ($a = 100$, `+128,000` anchor-broadcast scalars), both (`DML: ACC = 0.691, ARI = 0.561`; `Nyström a=100: ACC = 0.690, ARI = 0.570`) remain below LLSA at $a = 20$.
-4. **Distributed standardization**. For Wine and Breast Cancer, workers upload sample counts, coordinate sums and squared sums to reproduce centralized standardization. These statistics and the uploaded factors carry information about the data. The protocol provides no formal privacy guarantee.
-5. **Numerical diagnostics**. Singular-value ratios measure anchor conditioning. The switching experiment invokes explicit clipping when the maximum eigenvalue exceeds 1.01 or a degree is nonpositive. Stage 8b separately verifies the matrix-free clipped solver against explicit clipping.
+- **Communication & privacy scope**: After shared setup (feature standardization or bandwidth aggregation and anchor distribution), each worker uploads one rank-$r$ augmented kernel factor of size $(n_i + a)r$ scalars (total main-stage factor upload $(N + ma)r$). End-to-end execution involves multiple lightweight exchanges when counting setup and final label delivery. Keeping raw rows local provides **no formal privacy guarantee**, as transmitted moments and factor blocks carry sample information.
+- **Branch & version map**:
+  - **Current V7 manuscript branch**: `revision/llfa-v7-repro` (until the pull request is merged into `main`, clone with `-b revision/llfa-v7-repro` as shown below).
+  - **Frozen V6 evidence commit**: [`1051565570fcae8afdb9b2bf5575a115d0d1b5f8`](https://github.com/12313Q2312/Distributed-Spectral-Clustering-via-Local-Low-Rank-Space-Alignment/tree/1051565570fcae8afdb9b2bf5575a115d0d1b5f8) (`revision/llfa-v6-evidence`).
+  - **Historical LLSA release**: [`1e375bb73d3108608b355ebdea107acfc2765998`](https://github.com/12313Q2312/Distributed-Spectral-Clustering-via-Local-Low-Rank-Space-Alignment/tree/1e375bb73d3108608b355ebdea107acfc2765998) (`main`).
 
 ---
 
-## Visual Overview of Main Results
+## Quick Start: Current Paper (LLFA V7) Clean-Clone Reproduction
 
-<p align="center">
-  <img src="results/paper_figures/Fig_real_ablation_and_acc.png" width="96%" alt="5-Way Same-Factor Paired Ablation and Main-Protocol Accuracy"/>
-</p>
+All commands below run from the repository source tree in a clean **Python 3.12** environment with single-threaded BLAS (`OMP_NUM_THREADS=1`, `OPENBLAS_NUM_THREADS=1`, `MKL_NUM_THREADS=1`, `BLIS_NUM_THREADS=1`). Output directories must not already exist (overwrite is refused by default so committed archives are never silently modified).
 
-<p align="center">
-  <img src="results/paper_figures/Fig_usps_pareto.png" width="96%" alt="USPS ARI vs core uplink and total two-way communication"/>
-</p>
+### Linux / macOS (`bash`)
 
-<p align="center">
-  <img src="results/paper_figures/Fig_scaling_nodes_samples.png" width="96%" alt="Multi-Node and Large-Sample Scalability"/>
-</p>
+```bash
+set -euo pipefail
+git clone -b revision/llfa-v7-repro https://github.com/12313Q2312/Distributed-Spectral-Clustering-via-Local-Low-Rank-Space-Alignment.git LLFA-V7
+cd LLFA-V7
 
-<p align="center">
-  <img src="results/paper_figures/Fig_hard_geometry_and_cliff.png" width="96%" alt="Hard Geometry Clipping Recovery and Narrow-Kernel Sensitivity"/>
-</p>
+# Option A: One-command fail-fast isolated setup + verification (auto-detects Python 3.12 or 3.10..3.14; never modifies global Python)
+bash scripts/setup_and_reproduce.sh check    # or: setup-only | paper | large | all
 
-<p align="center">
-  <img src="results/paper_figures/Fig_rank_and_highdim.png" width="96%" alt="Rank Sensitivity and High-Dimensional Spectral Denoising"/>
-</p>
+# Option B: Step-by-step explicit commands inside isolated .venv
+bash scripts/setup_and_reproduce.sh setup-only
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 BLIS_NUM_THREADS=1
+
+# 1. Strict offline archive audit, unit tests, anti-leakage & fault-injection guards (~5s; NOT a benchmark rerun)
+./.venv/bin/python reproduce.py --mode check-v7 --offline
+
+# 2. Fast offline end-to-end smoke computation + diagnostic vector PDF (~5s)
+./.venv/bin/python reproduce.py --mode smoke-v7 --offline --output ../llfa-smoke
+
+# 3. Full offline recomputation of all built-in V7 paper tables from raw features + baseline audit (~4-15 min)
+./.venv/bin/python reproduce.py --mode paper-v7 --offline --output ../llfa-paper
+
+# 4. Rebuild V7 publication vector figures (fig1..fig4.pdf) & manifest strictly from ../llfa-paper (~5s)
+./.venv/bin/python reproduce.py --mode figures-v7 --input ../llfa-paper --output ../llfa-figures
+
+# 5. External & large-scale benchmarks (caches UCI Seeds, USPS, and full 70k MNIST with strict TLS & baseline audit)
+./.venv/bin/python reproduce.py --mode large-v7 --data-dir ../llfa-data --output ../llfa-large
+```
+
+### Windows (`PowerShell`)
+
+```powershell
+$ErrorActionPreference = "Stop"
+git clone -b revision/llfa-v7-repro https://github.com/12313Q2312/Distributed-Spectral-Clustering-via-Local-Low-Rank-Space-Alignment.git LLFA-V7
+Set-Location .\LLFA-V7
+
+# Option A: One-command fail-fast isolated setup + verification (auto-detects Python 3.12 / uv / 3.10..3.14; NEVER touches global Python)
+powershell -ExecutionPolicy Bypass -File .\scripts\setup_and_reproduce.ps1 -Stage check   # or: setup-only | paper | large | all
+
+# Option B: Step-by-step explicit commands using the isolated .venv interpreter directly
+powershell -ExecutionPolicy Bypass -File .\scripts\setup_and_reproduce.ps1 -Stage setup-only
+if (-not (Test-Path .\.venv\Scripts\python.exe)) { throw "Virtualenv missing; aborting to protect global Python." }
+$env:OMP_NUM_THREADS = "1"
+$env:OPENBLAS_NUM_THREADS = "1"
+$env:MKL_NUM_THREADS = "1"
+$env:BLIS_NUM_THREADS = "1"
+
+.\.venv\Scripts\python.exe reproduce.py --mode check-v7 --offline
+.\.venv\Scripts\python.exe reproduce.py --mode smoke-v7 --offline --output ..\llfa-smoke
+.\.venv\Scripts\python.exe reproduce.py --mode paper-v7 --offline --output ..\llfa-paper
+.\.venv\Scripts\python.exe reproduce.py --mode figures-v7 --input ..\llfa-paper --output ..\llfa-figures
+.\.venv\Scripts\python.exe reproduce.py --mode large-v7 --data-dir ..\llfa-data --output ..\llfa-large
+```
+
+---
+
+## V7 Modes, Resource Requirements & Offline Policy
+
+| Mode | Network Access | What It Actually Does | Estimated Time / Peak RAM / Disk |
+| :--- | :---: | :--- | :--- |
+| `check-v7 --offline` | **Forbidden** (socket-blocked) | Runs unit, anti-leakage & fault-injection tests (compatible with `python -O`) and verifies committed V6 & V7 CSV archives against immutable manifests (`experiments/llfa_v7/manifests/`). **Audit only — does not rerun benchmarks.** | ~5 s / < 250 MB / 0 B |
+| `smoke-v7 --offline` | **Forbidden** | Computes a fresh 6-trial miniature benchmark (`Wine`, 3 seeds × 2 regimes) across LLFA, Conditioned-Ref, GPA Consensus, Pre, Post, DML, and Centralized, exporting CSVs + `smoke_diagnostic.pdf`. | ~5 s / < 250 MB / < 1 MB |
+| `paper-v7 --offline` | **Forbidden** | Recomputes from raw built-in features and analytic formulas all 9 offline V7 CSV tables: `theory_examples.csv`, `dev_240_audit.csv`, `confirmatory_480.csv` (seeds `200..229`), `alt_shift_randproj_120.csv`, `paired_bootstrap_v7.csv` (50,000 resamples), `wdbc_bandwidth_interp.csv`, `iris_ref_kmeans_sensitivity.csv`, `anchor_and_rank_sweep.csv`, and `timing_and_ondemand_grid.csv`. | ~3–5 min / < 400 MB / ~2 MB |
+| `figures-v7` | None | Reads **only** from `--input` (never falls back to another directory), validates point counts and aggregate values, and writes `fig1.pdf`–`fig4.pdf`, `paper_tables_v7.md`, and `results_manifest_offline.csv`. | ~5 s / < 250 MB / ~1 MB |
+| `large-v7` | Online on first cache fill (strict TLS verification across multi-mirrors); `--offline` supported once cached | Runs unseen confirmatory benchmarks on external datasets cached atomically in `--data-dir`: **UCI Seeds** ($N_0=210$, 120 trials), **USPS** ($N_0=9{,}298$, 10 seeds with exact centralized target), and **full MNIST** ($N_0=70{,}000, m=20, a=20$, 3 seeds; never silently downsampled). Isolates per-dataset failures (`--datasets seeds,usps,mnist`), records incomplete items in `PARTIAL_OR_FAILED_MANIFEST.json`, and verifies every recomputed CSV cell-by-cell against `v7_manifest.json.gz` (exit codes: `21` download/offline miss, `22` corrupt cache, `23` OOM, `24` baseline mismatch). | ~3–6 min (excl. download) / ~1.5 GB (USPS centralized) & ~350 MB (MNIST distributed) / ~35 MB cache |
+
+### Environment Support Matrix
+
+- **Verified locked stack (`requirements-v7.txt`)**: CPython `3.12` (`3.12.15` / `3.12.16`) on Windows 11 x86-64 and Ubuntu Linux x86-64 with `numpy==2.3.5`, `scipy==1.17.0`, `scikit-learn==1.8.0`, `pandas==2.2.3`, `threadpoolctl==3.6.0`, `matplotlib==3.11.2`, and single-thread OpenBLAS `0.3.30`.
+- **Installable compatibility range (`pyproject.toml`)**: Python `>=3.10,<3.15` with `numpy>=1.26,<3`, `scipy>=1.11,<2`, `scikit-learn>=1.4,<2`, `pandas>=2.2,<3`, `threadpoolctl>=3.1,<4`, `matplotlib>=3.8,<4`. Different BLAS libraries (e.g., MKL vs. OpenBLAS) can introduce $10^{-15}$–$10^{-11}$ floating-point ULP differences in matrix traces or arbitrary orientations inside tied eigenspaces; subspace checks therefore compare orthogonal projectors rather than raw eigenvector signs.
+- **Source-tree execution**: `reproduce.py` and `experiments/` drivers locate committed manifests and historical baselines relative to the repository root and must be invoked from a Git checkout.
+
+---
+
+## Key Empirical & Methodological Clarifications
+
+1. **Dual vs. Explicit vs. Centralized Memory and Runtime ($N = 10{,}000, m = 10, r = k = 3, a = 10$)**:
+   In `results/stage5d_summary.csv` (random anchors), the three implementations record:
+   - **Centralized spectral clustering**: `2,400.16 MB` tracked peak allocation / `2,333.2 ms` simulated time;
+   - **Explicit $N \times N$ LLFA (Version A, unclipped)**: `1,604.75 MB` tracked peak allocation / `1,909.6 ms` simulated parallel time;
+   - **Dual $r \times r$ LLFA (Version B)**: `24.73 MB` tracked peak allocation / `69.8 ms` simulated parallel time (matching Version A eigenvalues to `4.44e-16` and subspace projector to `1.68e-15`).
+   Thus Dual Version B reduces tracked solver peak memory by **$97.1\times$ relative to Centralized** and **$64.9\times$ relative to Explicit Version A**, and reduces simulated parallel time by **$33.4\times$ relative to Centralized** and **$27.4\times$ relative to Explicit Version A**. Memory figures measure Python `tracemalloc` peak allocations inside the solver phase on a single host (excluding Python interpreter startup and OS resident pages); timings are single-host serial/simulated-parallel measurements without live network latency.
+2. **Centralized Spectral Clustering Is a Graph Target, Not an External-Label Upper Bound**:
+   Centralized normalized spectral clustering defines the exact leading $k$-dimensional eigenspace of $S = D^{-1/2} W D^{-1/2}$ that distributed methods seek to approximate, so principal angles $\sin\theta_{\max}$ and `ARI vs. centralized` measure fidelity to that spectral target. Because $S$ itself need not align optimally with external class labels (and can collapse under shifted local bandwidths, as on WDBC severe shift), centralized external ARI is **not** a theoretical upper bound on external clustering ARI.
+3. **Scope of `Fed-R`**:
+   `Fed-R` implements only the multi-round similarity-reconstruction objective of FedSC (Qiao et al., NeurIPS 2023, Eqs. 9–16) paired with the shared dense normalized readout B for controlled comparison; it omits FedSC's adaptive rank selection, $k$-NN sparsification, and privacy mechanisms, and must not be interpreted as a full-system benchmark of original FedSC.
 
 ---
 
@@ -53,253 +112,71 @@ Read the [archive and rerun comparison](results/reproduction/README.md) before c
 
 ```text
 .
-├── src/                                       # Core reusable library (shared across all synthetic & real experiments)
-│   ├── kernels.py                             # Gaussian RBF kernel & distributed weighted median/mean bandwidth estimation
-│   ├── proposed.py                            # LLSA: local factorization, Procrustes alignment, dual O(Nr^2), matrix-free O(Nr+BN) & explicit O(N^2) solvers
-│   ├── baselines.py                           # Baselines: Centralized SC, Distributed Nyström (rank-r & full-a), Distributed DML
-│   ├── spectral.py                            # Normalized Laplacian eigensolvers (dense eigh / sparse eigsh) & row-norm K-Means
-│   ├── data.py                                # Synthetic generators, IID/imbalanced/label-skew splitters & anchor samplers
-│   ├── real_data.py                           # Real-data loaders, auto-cached USPS fetcher, exact distributed Z-score & feature-shift split
-│   └── metrics.py                             # Hungarian ACC, ARI, NMI, kernel reconstruction errors & wall-clock CostTracker
-├── experiments/                               # Self-contained reproducible experiment & plotting modules
-│   ├── stage1_check.py                        # Stage 1: Data splitting, bandwidth & error baseline checks
-│   ├── stage2_check.py                        # Stage 2: Dual vs. dense eigensolver & baseline verification
-│   ├── stage3_check.py                        # Stage 3: Orthogonal Procrustes alignment & subspace diagnostics check
-│   ├── stage4_check.py                        # Stage 4: 60/60 exact equivalence (<1e-12) between Version A (unclipped) & Version B
-│   ├── stage5a_benchmark.py                   # Stage 5a: Controlled synthetic benchmark
-│   ├── stage5b_hard_scenarios.py              # Stage 5b: Overlapping clusters, non-convex manifolds (Moons/Circles) & label skew
-│   ├── stage5c_multinode.py                   # Stage 5c: Multi-node scaling (m = 2, 5, 10) & reference-node selection
-│   ├── stage5d_largescale.py                  # Stage 5d: Large-scale scaling (N = 2,000 / 5,000 / 10,000) runtime & RAM profiling
-│   ├── stage5e_sensitivity_and_highdim.py     # Stage 5e: Anchor count (a=3..40), rank r, node imbalance & high-dim (d=50, 100)
-│   ├── stage6_real_datasets.py                # Stage 6: Unified real-world evaluation (Wine, Breast Cancer, Digits, USPS) + 4 unit tests
-│   ├── stage7_review_rebuttal.py              # Stage 7: Same-factor paired ablations, per-seed AutoSwitch & directional comm accounting
-│   ├── stage8_reviewer_checks.py              # Stage 8: Ordinary whitening isolation, fixed-anchor rank control, fixed-sigma ref checks & bounds
-│   ├── stage8b_tier2_fixes.py                 # Stage 8b: Matrix-free clipped LinearOperator verification, tightened Prop 3 bounds & USPS Nyström sweep
-│   ├── stage9_mnist_colab.py                  # Stage 9: Full 70,000-sample MNIST scalability benchmark (--smoke-test supported locally)
-│   ├── run_supplementary_simulations.py       # Tables 13 & 16: shift and anchor benchmarks
-│   ├── export_table13.py                      # Legacy filename for the Table 14 AutoSwitch timing export
-│   ├── export_english_sync_tables.py          # English manuscript results index, Tables 3–16
-│   └── generate_paper_figures.py              # Zero-hardcoding figure generator (.pdf + 300 DPI .png) & final numerical ledger builder
-├── results/                                   # Persisted CSV logs, Markdown benchmark reports & camera-ready figures
-│   ├── stage5a_*.csv / .md                    # Stage 5a raw & aggregated results
-│   ├── stage5b_*.csv / .md                    # Stage 5b hard-manifold & boundary diagnostics
-│   ├── stage5c_*.csv / .md                    # Stage 5c multi-node scalability & singular-value health logs
-│   ├── stage5d_*.csv / .md                    # Stage 5d large-scale runtime & peak memory benchmarks
-│   ├── stage5e_*.csv / .md                    # Stage 5e sensitivity & high-dimensional results
-│   ├── stage6_real_datasets_refined.csv / .md # Stage 6 complete 4-dataset × 4-regime benchmark results
-│   ├── stage7_rebuttal/                       # Stage 7 paired ablations, per-seed AutoSwitch & perturbation diagnostics
-│   ├── stage8_reviewer/                       # Stage 8 whitening, controlled-rank, reference-node & Prop 3–4 bound CSVs
-│   ├── stage8b_tier2/                         # Stage 8b matrix-free RAM profile, tightened cross-block bounds & USPS Nyström sweep CSVs
-│   ├── stage9_mnist_colab/                    # Stage 9 MNIST scalability smoke / Colab outputs
-│   ├── supplementary/                        # Shift and anchor results, per seed and aggregated
-│   ├── paper_tables_english_sync.md           # English manuscript Tables 3–16
-│   └── paper_figures/                         # Publication-grade figures & authoritative numerical ledger
-│       ├── Fig_hard_geometry_and_cliff.pdf / .png
-│       ├── Fig_scaling_nodes_samples.pdf / .png
-│       ├── Fig_rank_and_highdim.pdf / .png
-│       ├── Fig_real_ablation_and_acc.pdf / .png
-│       ├── Fig_usps_pareto.pdf / .png
-│       ├── Fig_real_stress_and_alarm.pdf / .png
-│       ├── Fig_ablation_real.pdf / .png
-│       ├── Fig_sensitivity_and_boundaries.pdf / .png
-│       ├── stage6_paired_ablation_40seeds.csv
-│       └── paper_tables_summary.md            # Complete zero-blank numerical ledger for paper tables
+├── .github/workflows/
+│   ├── ci.yml                                 # Push & PR CI on Ubuntu + Windows (Python 3.12, offline checks, fault injection)
+│   └── large-benchmarks.yml                   # Manual workflow_dispatch runner for external datasets (Seeds, USPS, MNIST)
+├── scripts/
+│   ├── setup_and_reproduce.ps1                # Fail-fast Windows one-click venv setup & reproduction runner
+│   └── setup_and_reproduce.sh                 # Fail-fast Linux/macOS one-click venv setup & reproduction runner
+├── src/
+│   ├── v7_align.py                            # V7 label-free reference conditioning, Generalized Procrustes (GPA) & diagnostics
+│   ├── proposed.py                            # Core local factorization, Procrustes alignment, dual O(Nr^2) & matrix-free clipped solvers
+│   ├── baselines.py                           # Historical Centralized, Nyström & DML baselines
+│   ├── kernels.py                             # Gaussian RBF kernel & distributed bandwidth aggregation
+│   ├── real_data.py                           # Distributed exact Z-score standardization & label-free feature-shift splitter
+│   ├── spectral.py                            # Normalized Laplacian eigensolvers & row-normalized k-means
+│   ├── data.py                                # Synthetic generators & partitioners
+│   └── metrics.py                             # Hungarian ACC, ARI, NMI & CostTracker
+├── experiments/
+│   ├── llfa_v7/                               # Current LLFA V7 reproduction, audit, plotting & manifest suite
+│   │   ├── preregistration.json               # Frozen hypotheses, seed splits & selection rules locked prior to seeds 200..229
+│   │   ├── offline_guard.py                   # Socket-level --offline enforcement & atomic file writers
+│   │   ├── audit_krylov.py                    # Offline Theorem 3 block-Krylov bracket vs. Lanczos top-r excess audit
+│   │   ├── checker.py                         # Two-layer schema, formula-invariant & keyed baseline verifier (`python -O` safe)
+│   │   ├── check_v7.py                        # `reproduce.py --mode check-v7` implementation
+│   │   ├── smoke_v7.py                        # `reproduce.py --mode smoke-v7` implementation
+│   │   ├── paper_v7.py                        # `reproduce.py --mode paper-v7` full offline benchmark driver
+│   │   ├── figures_v7.py                      # `reproduce.py --mode figures-v7` parameterized PDF & manifest exporter
+│   │   ├── large_v7.py                        # `reproduce.py --mode large-v7` external dataset cache & benchmark driver
+│   │   └── manifests/                         # Immutable gzipped reference manifests for V6 & V7 verification
+│   ├── llfa_v6/                               # Preserved V6 scripts (`run.py --check` / `--output`)
+│   └── stage1_check.py .. stage9_mnist_colab.py # Preserved historical LLSA Stages 1–9 & supplementary drivers
+├── results/
+│   ├── llfa_v7/                               # Committed V7 offline & large-scale CSV tables
+│   ├── llfa_v6/                               # Preserved V6 tables (18 CSVs pinned at 1051565)
+│   └── stage5a_* .. supplementary/            # Preserved historical LLSA CSV/Markdown/PDF archives (pinned at 1e375bb)
+├── results_manifest.csv                       # Bidirectional claim -> CSV key -> formula -> paper location index
 ├── tests/
-│   └── test_supplementary.py                  # Regression & latent-angle unit checks for Tables 13 & 16
-├── reproduce.py                               # Unified one-command CLI reproduction runner
-├── requirements.txt                           # Scientific Python dependencies
-├── pyproject.toml                             # Standard Python package configuration
+│   ├── test_v7_unit.py                        # V7 gauge invariance, polar/switching bounds, symmetry, GPA, anti-leakage & offline tests
+│   ├── test_v7_guard.py                       # Negative fault-injection tests (row delete/dup, NaN/Inf, ARI edit, formula tampering)
+│   ├── test_paper_reporting.py                # Historical Stage 6–8b reporting regression tests
+│   └── test_supplementary.py                  # Historical Tables 13 & 16 SHA-256 & latent-angle regression tests
+├── reproduce.py                               # Unified CLI entrypoint (`check-v7`, `smoke-v7`, `paper-v7`, `figures-v7`, `large-v7` + legacy)
+├── requirements-v7.txt                        # Locked Python 3.12 dependency file for V7 reproduction
+├── requirements.txt                           # Legacy dependency range file (preserved)
+├── pyproject.toml                             # Package metadata & optional `[v7]` locked extras
 └── LICENSE                                    # MIT License
 ```
 
 ---
 
-## Environment Setup
+## Historical Reproduction Entrypoints (V6 & Earlier LLSA Stages)
 
-- **Operating Systems**: Linux, macOS, Windows (or Google Colab)
-- **Python**: `>= 3.10` (benchmarked on Python `3.14` with `numpy==2.4.6`, `scipy==1.17.1`, `scikit-learn==1.9.1`, `matplotlib==3.10.9`)
+All historical scripts and CSV archives remain intact:
 
-```bash
-git clone https://github.com/12313Q2312/Distributed-Spectral-Clustering-via-Local-Low-Rank-Space-Alignment.git
-cd Distributed-Spectral-Clustering-via-Local-Low-Rank-Space-Alignment
-
-# Optional: create an isolated virtual environment
-python -m venv .venv
-# Linux / macOS:
-source .venv/bin/activate
-# Windows PowerShell:
-# .\.venv\Scripts\Activate.ps1
-
-pip install -r requirements.txt
-```
-
-> **Dataset Note**: `Wine`, `Breast Cancer (WDBC)`, and `Digits` ship built-in with `scikit-learn` (zero network access needed). On the first run of Stage 6, `USPS` ($N_0 = 9,298, d = 256$) is automatically fetched from the official NTU LIBSVM repository (with automatic OpenML fallback) and cached locally at `data_cache/usps.npz`.
-
----
-
-## Quick Start & One-Command Reproduction
-
-All scripts automatically set `OMP_NUM_THREADS=1` prior to importing BLAS/OpenMP backends to ensure clean, contention-free wall-clock timing comparisons.
-
-### 1. Unit Tests & Mathematical Sanity Checks (~20 seconds)
-
-Run this first after cloning to verify installation, exact `Version A / Version B` algebraic equivalence (`< 1e-12`), Hungarian `ACC` permutation invariance, anchor-evaluation zero overlap, and exact distributed Z-score standardization (`< 1e-12`):
-
-```bash
-python reproduce.py --mode verify
-```
-
-Or run only the 4 mandatory Stage 6 acceptance unit tests (~4 seconds):
-
-```bash
-python -u -m experiments.stage6_real_datasets --only-tests
-```
-
-### 2. Regenerate All Publication Figures & Numerical Ledger (~5 seconds)
-
-Use the archived CSVs to export vector `.pdf` + `300 DPI .png` figures and `results/paper_figures/paper_tables_summary.md`:
-
-```bash
-python reproduce.py --mode figures
-python -m experiments.export_english_sync_tables
-python -m unittest discover -s tests -v
-```
-
-### 3. Reproduce Synthetic Benchmarks (Stages 5a–5e)
-
-Run the entire synthetic suite at once:
-
-```bash
-python reproduce.py --mode synthetic
-```
-
-Or execute individual stages independently:
-
-```bash
-python -u -m experiments.stage5a_benchmark
-python -u -m experiments.stage5b_hard_scenarios
-python -u -m experiments.stage5c_multinode
-python -u -m experiments.stage5d_largescale
-python -u -m experiments.stage5e_sensitivity_and_highdim
-```
-
-### 4. Reproduce Real-World Public Dataset Experiments (Stage 6)
-
-Runs `Wine`, `Breast Cancer`, `Digits`, and `USPS` across 4 regimes (`random/feature_shift` $\times$ `s=1.0/0.5`) $\times$ 10 seeds (`0..9`), including automatic $\lambda_{\max} > 1.01$ `clip_zero` fallback diagnostics and the USPS high-budget DML (`c = 20, 50, 80`) Pareto study:
-
-```bash
-python reproduce.py --mode real
-# Or run specific datasets only, e.g.:
-# python -u -m experiments.stage6_real_datasets --datasets wine breast_cancer digits
-```
-
-### 5. Reproduce Reviewer Rebuttal, Tightened Bounds & MNIST Smoke Check (Stages 7–9)
-
-```bash
-python reproduce.py --mode review
-python -m experiments.stage9_mnist_colab --smoke-test
-```
-
-To export Table 14 (AutoSwitch) from the archived timings, run `python -m experiments.export_table13` on a clean checkout. Rerunning Stage 7 replaces the timing source. The export records its SHA-256 and reports savings relative to Always_A.
-
-Figure 6(b) and Table 11 count bandwidth statistics ($2m$), bandwidth replies ($m$), anchor unicasts ($mad$ where applicable) and both main-stage directions. Final labels are excluded. The historical Stage 8b CSV excludes the replies. The plotting and reporting code adds them once. LLSA on USPS therefore uses 119,395 scalars. The Nyström sweep holds out $a$ landmarks, so the private sample count varies with $a$.
-
-The [full MNIST run](results/stage9_mnist_colab/summary.md) used `python -m experiments.stage9_mnist_colab --seeds 0 1 2` in Colab. Centralized was excluded by design. Its OOM label is an estimate. The smoke test writes only to `smoke/`.
-
-### 6. Supplementary shift and anchor benchmarks (Tables 13 and 16)
-
-The English manuscript now numbers AutoSwitch as Table 14 and MNIST as Table 15. The older filename `export_table13.py` and the Stage 7 timing paths are preserved for compatibility. They do not generate the bandwidth experiment.
-
-```bash
-# Recompute just Tables 13 and 16, keeping the checked-in results untouched.
-python -m experiments.run_supplementary_simulations --output-dir ./new-supplementary
-# Rebuild the summaries from the checked-in per-seed CSVs without loading any dataset.
-python -m experiments.run_supplementary_simulations --summarize-only
-# Check the archives, stage controls and an independent latent-space calculation.
-python -m unittest discover -s tests -p "test_supplementary.py" -v
-```
-
-See the [protocol](results/supplementary/README.md), [summary](results/supplementary/supplementary_simulations_summary.md) and [reference environment](results/supplementary/environment.json). Omitting both flags regenerates these experiments in `results/supplementary/`. This series supersedes the supplementary values in earlier drafts. It runs separately from the original stage runner.
-
-### 7. Reproduce the study locally
-
-Run the commands below in order from a fresh checkout. The first command runs Stages 1–8b and the figures. The following commands regenerate the supplementary tables and smoke results, refresh the timing summaries and export the combined index. Table 15 uses the archived full MNIST run. The smoke test downloads the dataset on the first run.
-
-```bash
-python reproduce.py --mode all
-python -m experiments.run_supplementary_simulations
-python -m experiments.stage9_mnist_colab --smoke-test
-python -m experiments.export_english_sync_tables
-python -m unittest discover -s tests -v
-```
-
----
-
-## Summary of Main Real-World Results (`random, s = 1.0`, $m = 5, r = K, a = 2K$, 10 Seeds)
-
-Public anchors ($a = 2K$) are held out independently prior to node partitioning and strictly excluded from the private evaluation set ($N = N_0 - 2K$). Full tables including stress tests are available in [`results/paper_figures/paper_tables_summary.md`](results/paper_figures/paper_tables_summary.md).
-
-| Dataset ($N, d, K$) | Method | ACC | ARI | NMI | Main Upload Scalars | vs. Centralized | Parallel Time (ms) |
-| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Wine** ($172, 13, 3$) | Centralized SC (Upper Bound) | 0.974 ± 0.004 | 0.918 ± 0.013 | 0.894 ± 0.017 | 2,236 | 100.00% | 10.9 |
-| | **LLSA (Proposed, Ver. B, $r=3$)** | **0.962 ± 0.010** | **0.885 ± 0.029** | **0.859 ± 0.032** | **606** | **27.10%** | **9.1** |
-| | LLSA (Unaligned Ablation) | 0.795 ± 0.063 | 0.502 ± 0.113 | 0.515 ± 0.091 | 606 | 27.10% | 9.3 |
-| | Nyström (Rank $r=3$) | 0.794 ± 0.111 | 0.532 ± 0.176 | 0.565 ± 0.136 | 516 | 23.08% | 9.3 |
-| | DML ($c=20$/node, 100 pts) | 0.962 ± 0.015 | 0.884 ± 0.042 | 0.858 ± 0.044 | 1,300 | 58.14% | 14.2 |
-| **Breast Cancer** ($565, 30, 2$) | Centralized SC (Upper Bound) | 0.923 ± 0.001 | 0.713 ± 0.003 | 0.592 ± 0.003 | 16,950 | 100.00% | 50.2 |
-| | **LLSA (Proposed, Ver. B, $r=2$)** | **0.924 ± 0.005** | **0.716 ± 0.016** | **0.596 ± 0.017** | **1,170** | **6.90%** | **9.2** |
-| | LLSA (Unaligned Ablation) | 0.639 ± 0.085 | 0.096 ± 0.121 | 0.067 ± 0.088 | 1,170 | 6.90% | 9.7 |
-| | Nyström (Rank $r=2$) | 0.775 ± 0.098 | 0.333 ± 0.192 | 0.258 ± 0.163 | 1,130 | 6.67% | 7.9 |
-| | DML ($c=20$/node, 100 pts) | 0.732 ± 0.051 | 0.191 ± 0.107 | 0.218 ± 0.095 | 3,000 | 17.70% | 13.0 |
-| **Digits** ($1777, 64, 10$) | Centralized SC (Upper Bound) | 0.782 ± 0.005 | 0.652 ± 0.003 | 0.725 ± 0.002 | 113,728 | 100.00% | 1345.4 |
-| | **LLSA (Proposed, Ver. B, $r=10$)** | **0.778 ± 0.010** | 0.641 ± 0.013 | 0.708 ± 0.012 | **18,770** | **16.50%** | 87.3 |
-| | LLSA (Unaligned Ablation) | 0.315 ± 0.032 | 0.118 ± 0.020 | 0.215 ± 0.026 | 18,770 | 16.50% | 112.4 |
-| | Nyström (Rank $r=10$) | 0.713 ± 0.045 | 0.561 ± 0.045 | 0.651 ± 0.033 | 17,770 | 15.62% | 70.9 |
-| | DML ($c=20$/node, 100 pts) | 0.748 ± 0.040 | **0.647 ± 0.027** | **0.738 ± 0.011** | 6,400 | 5.63% | 28.7 |
-| **USPS** ($9278, 256, 10$) | Centralized SC (Upper Bound) | 0.702 ± 0.000 | 0.591 ± 0.001 | 0.657 ± 0.000 | 2,375,168 | 100.00% | 16269.0 |
-| | **LLSA (Proposed, Ver. B, $r=10$)** | **0.700 ± 0.003** | **0.588 ± 0.003** | 0.654 ± 0.004 | **93,780** | **3.95%** | 595.7 |
-| | LLSA (Unaligned Ablation) | 0.618 ± 0.034 | 0.455 ± 0.049 | 0.530 ± 0.043 | 93,780 | 3.95% | 901.5 |
-| | Nyström (Rank $r=10, a=20$) | 0.618 ± 0.040 | 0.479 ± 0.024 | 0.560 ± 0.009 | 92,780 | 3.91% | 342.0 |
-| | Nyström (Rank $r=10, a=50$) | 0.666 ± 0.041 | 0.536 ± 0.027 | 0.610 ± 0.023 | 92,480 | 3.89% | 254.5 |
-| | Nyström (Rank $r=10, a=100$) | 0.690 ± 0.022 | 0.570 ± 0.032 | 0.639 ± 0.027 | 91,980 | 3.87% | 271.7 |
-| | Nyström (Full Anchor $a=20$) | 0.680 ± 0.021 | 0.548 ± 0.031 | 0.614 ± 0.027 | 185,560 | 7.81% | 305.1 |
-| | DML ($c=20$/node, 100 pts) | 0.658 ± 0.034 | 0.535 ± 0.042 | 0.622 ± 0.028 | 25,600 | 1.08% | 158.6 |
-| | DML ($c=50$/node, 250 pts) | 0.682 ± 0.025 | 0.555 ± 0.035 | 0.657 ± 0.016 | 64,000 | 2.69% | 262.3 |
-| | DML ($c=80$/node, 400 pts) | 0.691 ± 0.010 | 0.561 ± 0.020 | **0.667 ± 0.007** | 102,400 | 4.31% | 365.2 |
-
----
-
-## Manuscript Tables & Figures Reproduction Map
-
-The table below maps every empirical table (**Tables 3–16**) and data figure (**Figs. 2–7**) in the English manuscript to its exact one-command reproduction entrypoint and archived CSV/PDF artifacts under `results/` (note that **Tables 1–2** and **Fig. 1** are methodological summaries and a TikZ protocol schematic embedded directly in the LaTeX source). The [combined results index](results/paper_tables_english_sync.md) synchronizes Tables 3–16 programmatically from these CSVs.
-
-| Manuscript Item | Description | One-Command Reproduction | Archived CSV / Artifact Path(s) |
-| :--- | :--- | :--- | :--- |
-| **Table 3** | Synthetic 3-cluster alignment ablation & missing-cluster anchor coverage ($N=180, m=2, r=k=3, a=6$, 10 seeds) | `python -u -m experiments.stage5a_benchmark` | `results/stage5a_summary.csv`, `results/stage5a_raw.csv` |
-| **Table 4** | Audit of Propositions 3–4 deterministic perturbation chain ($\beta, e_i, \tau_{i,XA}, B_{\mathrm{ker}}, \delta, \xi, \xi_{\mathrm{prop}}, \|\sin\Theta\|_2$, 30 trials) | `python -u -m experiments.stage8_reviewer_checks` and `python -u -m experiments.stage8b_tier2_fixes` | `results/stage8b_tier2/prop3_tight_bounds.csv`, `results/stage8_reviewer/bound_nodes.csv`, `results/stage8_reviewer/bounds.csv` |
-| **Table 5** | Overlapping Gaussians ($s=0.5$), narrow-kernel nonconvex manifolds (Moons & Circles, $s=0.15$), and matrix-free blockwise clipping equivalence | `python -u -m experiments.stage5b_hard_scenarios` and `python -u -m experiments.stage8b_tier2_fixes` | `results/stage5b_summary.csv`, `results/stage8b_tier2/matrix_free_clipped_verification.csv` |
-| **Fig. 2** | (a) Missing-cluster manifold clipping recovery and (b) narrow-kernel weakest anchor ratio $\rho_{\mathrm{axis}}$ sweep ($s \in \{0.50, 0.30, 0.20, 0.12\}$) | `python -u -m experiments.stage5b_hard_scenarios` then `python reproduce.py --mode figures` | `results/stage5b_summary.csv`, `results/stage5b_boundary_diag.csv`, `results/paper_figures/Fig_hard_geometry_and_cliff.pdf` (`.png`) |
-| **Table 6** | 10,000-sample dual vs. explicit scalability, peak RAM, and main-stage scalar breakdown ($N=10{,}000, m=10, r=k=3, a=10$) | `python -u -m experiments.stage5d_largescale` | `results/stage5d_summary.csv` |
-| **Fig. 3** | (a,b) Worker-count scaling ($m \in \{2,5,10\}, N=900$) and (c,d) sample-size parallel runtime & peak RAM ($N \in \{2{,}000, 5{,}000, 10{,}000\}, m=5$) | `python -u -m experiments.stage5c_multinode`, `python -u -m experiments.stage5d_largescale`, then `python reproduce.py --mode figures` | `results/stage5c_summary.csv`, `results/stage5c_health_and_ref.csv`, `results/stage5d_summary.csv`, `results/paper_figures/Fig_scaling_nodes_samples.pdf` (`.png`) |
-| **Table 7** | High-dimensional clustering & main-stage two-way scalar budget ($N=1{,}000, d \in \{50, 100\}, m=5, r=k=3, a=10$) | `python -u -m experiments.stage5e_sensitivity_and_highdim` | `results/stage5e_sub4_highdim.csv` |
-| **Fig. 4** | (a) Local truncation rank sensitivity ($r \in \{3,4,5,6,8\}, a=20$) and (b) noisy high-dimensional accuracy ($d \in \{50, 100\}$) | `python -u -m experiments.stage5e_sensitivity_and_highdim` then `python reproduce.py --mode figures` | `results/stage5e_sub2_rank.csv`, `results/stage5e_sub4_highdim.csv`, `results/stage5e_sub1_anchors.csv`, `results/stage5e_sub3_imbalance.csv`, `results/paper_figures/Fig_rank_and_highdim.pdf` (`.png`) |
-| **Table 8** | Main public-dataset benchmark on balanced random splits (Wine, Breast Cancer, Digits, USPS; $s=1, m=5, r=k, a=2k$, 10 seeds; fixed `eigsh` $v_0=\mathbf{1}$) | `python -u -m experiments.stage6_real_datasets` and `python -u -m experiments.stage7_review_rebuttal` | `results/stage6_real_datasets_refined.csv`, `results/stage7_rebuttal/stage7_same_factor_main_40seeds.csv` |
-| **Table 9 (a,b) & Fig. 5 (a,b)** | Same-factor 5-way paired ablation (40 runs isolating alignment, plain whitening, and degree weighting), fixed-anchor $r=k+2$ control, and main ACC bars | `python -u -m experiments.stage7_review_rebuttal`, `python -u -m experiments.stage8_reviewer_checks`, then `python reproduce.py --mode figures` | `results/stage7_rebuttal/stage7_same_factor_main_40seeds.csv`, `results/stage8_reviewer/whitening.csv`, `results/stage8_reviewer/controlled_rank.csv`, `results/stage7_rebuttal/stage7_same_factor_rkplus2.csv`, `results/paper_figures/Fig_real_ablation_and_acc.pdf` (`.png`) |
-| **Table 10** | Directional scalar communication breakdown (init upload, main upload, and main download on $N=10^4$ synthetic and USPS) | `python -u -m experiments.stage6_real_datasets` and `python -u -m experiments.export_english_sync_tables` | `results/stage6_real_datasets_refined.csv`, `results/stage5d_summary.csv`, `results/paper_tables_english_sync.md` |
-| **Table 11 & Fig. 6 (a,b)** | USPS accuracy vs. (a) main upload and (b) two-way communication incl. initialization (DML $c \in \{20,50,80\}$ & rank-10 Nyström $a \in \{20,50,100\}$) | `python -u -m experiments.stage6_real_datasets`, `python -u -m experiments.stage8b_tier2_fixes`, then `python reproduce.py --mode figures` | `results/stage6_real_datasets_refined.csv`, `results/stage8b_tier2/usps_nystrom_sweep.csv`, `results/stage8b_tier2/usps_nystrom_sweep_per_seed.csv`, `results/paper_figures/Fig_usps_pareto.pdf` (`.png`) |
-| **Table 12** | Breast Cancer feature-shift fixed-bandwidth control & reference-worker rotation diagnostics ($b \in \{0..4\}$ and per-seed oracle) | `python -u -m experiments.stage8_reviewer_checks` | `results/stage8_reviewer/fixed_bandwidth.csv`, `results/stage8_reviewer/reference_nodes.csv`, `results/stage8_reviewer/best_reference.csv` |
-| **Table 13** | Partition-invariant RMS moment bandwidth ($\sigma_{\mathrm{inv}}$ vs. $\sigma_{\mathrm{local}}$) and offline RKHS local subspace principal angles across IID, moderate, and severe shifts | `python -m experiments.run_supplementary_simulations --output-dir ./new-supplementary` (verify/rebuild summaries: `python -m experiments.run_supplementary_simulations --summarize-only`) | `results/supplementary/table13_per_seed.csv`, `results/supplementary/table13_summary.csv`, `results/supplementary/supplementary_simulations_summary.md` |
-| **Table 14 & Fig. 7 (a,b)** | Mean ARI under single and combined stress (Fig. 7). Per-seed AutoSwitch and alarm subsets with timings (Table 14) | `python -m experiments.export_table13` (full Stage 7 rerun: `python -u -m experiments.stage7_review_rebuttal`) and `python reproduce.py --mode figures` | `results/stage7_rebuttal/stage7_autoswitch_per_seed.csv`, `results/stage7_rebuttal/table13_timings.csv`, `results/stage7_rebuttal/table13_timings.md`, `results/stage7_rebuttal/stage7_single_stress_summary.csv`, `results/paper_figures/Fig_real_stress_and_alarm.pdf` (`.png`) |
-| **Table 15** | Full-scale MNIST scalability benchmark ($N_0=70{,}000, N=69{,}980, d=784, m=20, k=r=10, a=20$, seeds `0..2`; plus 2,000-sample smoke check) | Full benchmark: `python -m experiments.stage9_mnist_colab --seeds 0 1 2`; Local smoke check: `python -m experiments.stage9_mnist_colab --smoke-test` | `results/stage9_mnist_colab/per_seed.csv`, `results/stage9_mnist_colab/summary.md` (smoke output: `results/stage9_mnist_colab/smoke/per_seed.csv`, `results/stage9_mnist_colab/smoke/summary.md`) |
-| **Table 16** | Zero-real-sample anchor synthesis (held-out real, shrunken/unshrunk diagonal Gaussian, full-covariance Gaussian, Sobol box, and noisy centroids, 10 seeds) | `python -m experiments.run_supplementary_simulations --output-dir ./new-supplementary` (regression tests: `python -m unittest discover -s tests -p "test_supplementary.py" -v`) | `results/supplementary/table16_per_seed.csv`, `results/supplementary/table16_summary.csv`, `results/supplementary/environment.json` |
-| **Tables 3–16 Sync Index** | Consolidated zero-hardcoding English manuscript table ledger built strictly from archived CSVs | `python -u -m experiments.export_english_sync_tables` | `results/paper_tables_english_sync.md`, `results/paper_figures/paper_tables_summary.md` |
-
----
-
-## Reproducibility & Determinism Protocol
-
-- **Random Number Generation**: Every data generator, distributed partitioner, anchor sampler, bandwidth estimator, and K-Means initializer uses explicit `numpy.random.default_rng(seed)` / `random_state=seed` streams (`seeds = 0..9` for Stage 6 real datasets, with Stage 5a using 2026 + repetition for generation and the repetition for clustering; `seeds = 0..4` / `0..2` for Stage 5d large-scale memory profiling).
-- **Hardware & Timing**: Original Stage 5–8b wall-clock runtimes were measured on a single consumer Windows x86_64 CPU workstation (`OMP_NUM_THREADS=1`) using `time.perf_counter()`, decomposing execution into `max_worker_time` (simulated parallel local stage) + `server_time` = `parallel_wall_clock_time`. Peak memory is tracked via Python `tracemalloc`.
+- **V6 revision scripts (`1051565`)**: see [`experiments/llfa_v6/README.md`](experiments/llfa_v6/README.md) (`python experiments/llfa_v6/run.py --check` or `--output ../llfa-v6-rerun`).
+- **Historical LLSA Stages 1–8b (`1e375bb`)**:
+  - Offline built-in unit checks only (no USPS download):
+    ```bash
+    python -u -m experiments.stage1_check
+    python -u -m experiments.stage2_check
+    python -u -m experiments.stage3_check
+    python -u -m experiments.stage4_check
+    python -u -m experiments.stage6_real_datasets --only-tests --datasets wine breast_cancer digits
+    python -u -m experiments.stage8b_tier2_fixes --only-tests
+    python -m unittest discover -s tests -v
+    ```
+  - Full historical Stage 1–8b suite (fetches USPS into `data_cache/usps.npz` on first run): `python reproduce.py --mode all`, followed by `python -m experiments.run_supplementary_simulations --summarize-only` and `python -m experiments.export_english_sync_tables`.
 
 ---
 

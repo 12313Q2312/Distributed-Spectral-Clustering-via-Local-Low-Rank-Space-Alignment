@@ -2,11 +2,11 @@
 本文方法（阶段 3 + 阶段 4 完整版）：基于局部低秩空间对齐的分布式谱聚类。
 
 流程
-  第 0 步：全局统一 K, r, sigma；公共锚点 A (a, d)，要求 a >= r
+  第 0 步：全局统一 K, r, sigma（若需全局标准化或分布式带宽聚合，先执行轻量标量统计汇总与锚点分发）；公共锚点 A (a, d)，要求 a >= r
   第 1 步（节点 i 本地）：X_tilde = [X_i; A] ((n_i+a), d)
            K_i = k(X_tilde, X_tilde) ((n_i+a), (n_i+a))
            截断特征分解取前 r 大 → Phi_i = U_r sqrt(Sigma_r) ((n_i+a), r)
-           拆成 Phi_i_X (n_i, r) 与 Phi_i_A (a, r) 上传（唯一 1 轮通信）
+           拆成 Phi_i_X (n_i, r) 与 Phi_i_A (a, r) 单次上传（主因子上传阶段为 1 次上行；含预处理、锚点下发及标签返回时端到端包含多次轻量交互）
   第 2 步（服务器）：选样本最多的节点为参考 ref；对其余节点
            M_i = Phi_i_A^T Phi_ref_A (r, r)，SVD: M_i = W1 diag(Gamma) W2^T
            Q_i = W1 W2^T (r, r)，Phi_i_X_aligned = Phi_i_X Q_i
